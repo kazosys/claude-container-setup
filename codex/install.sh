@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Codex CLI を版を固定して入れ、ログインを引き継ぐラッパー(codex/codex.sh)を codex として PATH に置く。
+# setup.sh から流す。入っている版が同じなら入れ直さない。
+set -euo pipefail
+# ログインの種(Codex と agy の)は npm に渡さない(Codex の種は最初の codex の実行でラッパーが読む)
+unset CODEX_AUTH_JSON AGY_OAUTH_TOKEN
+
+VERSION="${CODEX_CLI_VERSION:-0.174.0}"
+PREFIX="${CODEX_CLI_PREFIX:-${HOME}/.local/share/codex-cli}"
+BIN_DIR="${CODEX_CLI_BIN_DIR:-${HOME}/.local/bin}"
+
+# 末尾の / を落とす(/ だけのときは残す)
+PREFIX="${PREFIX%/}"; PREFIX="${PREFIX:-/}"
+BIN_DIR="${BIN_DIR%/}"; BIN_DIR="${BIN_DIR:-/}"
+case "$PREFIX" in /*) ;; *) echo "CODEX_CLI_PREFIX は絶対パスにしてください" >&2; exit 2 ;; esac
+case "$BIN_DIR" in /*) ;; *) echo "CODEX_CLI_BIN_DIR は絶対パスにしてください" >&2; exit 2 ;; esac
+if [ "$BIN_DIR" = "${PREFIX}/bin" ]; then
+  echo "CODEX_CLI_BIN_DIR を CODEX_CLI_PREFIX/bin と別のフォルダにしてください(ラッパーが本物の codex を上書きします)" >&2
+  exit 2
+fi
+
+here="$(cd "$(dirname "$0")" && pwd)"
+real="${PREFIX}/bin/codex"
+
+if ! command -v jq > /dev/null; then
+  echo "jq が要ります。apt-get install -y jq などで入れてから流してください。" >&2
+  exit 1
+fi
+
+if [ "$("$real" --version 2> /dev/null || true)" != "codex-cli ${VERSION}" ]; then
+  echo "Codex CLI ${VERSION} を入れます" >&2
+  if ! npm install -g --prefix "$PREFIX" --no-fund --no-audit "@openai/codex@${VERSION}" >&2; then
+    echo "Codex CLI を入れられませんでした。npm のレジストリ(registry.npmjs.org)につながるか確かめてください。" >&2
+    exit 1
+  fi
+fi
+
+mkdir -p "$BIN_DIR"
+# 表記が違っても(.. やリンク)同じフォルダなら止める
+if [ "$BIN_DIR" -ef "${PREFIX}/bin" ]; then
+  echo "CODEX_CLI_BIN_DIR が CODEX_CLI_PREFIX/bin と同じフォルダです。別のフォルダにしてください" >&2
+  exit 2
+fi
+tmp="$(mktemp "${BIN_DIR}/codex.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+# 本物の codex のパスは、シェルの引用で埋め込む(パスに記号があっても壊れない)
+real_line="$(printf 'real=%q' "$real")"
+REAL_LINE="$real_line" awk '$0 == "real=\"@@CODEX_REAL_BIN@@\"" { print ENVIRON["REAL_LINE"]; next } { print }' \
+  "${here}/codex.sh" > "$tmp"
+if ! grep -qxF "$real_line" "$tmp"; then
+  echo "codex/codex.sh に本物の codex のパスを埋め込めませんでした" >&2
+  exit 1
+fi
+chmod 755 "$tmp"
+mv -f "$tmp" "${BIN_DIR}/codex"
+trap - EXIT
+
+"${BIN_DIR}/codex" --version

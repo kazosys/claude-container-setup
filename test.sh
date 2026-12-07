@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# 全テスト(agy/test.sh・codex/test.sh・setup.sh の単体テスト)を実行する。ネットワークは使わない。
+#
+#   bash test.sh
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+
+echo "=== agy/test.sh"
+bash "$here/agy/test.sh"
+
+echo "=== codex/test.sh"
+bash "$here/codex/test.sh"
+
+echo "=== setup.sh"
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+
+failures=0
+check() {
+  if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: 期待 [$3] / 実際 [$2]"; failures=$((failures + 1)); fi
+}
+
+# スタブ用の共通ソースツリーを作る
+src="$work/src"
+mkdir -p "$src/agy" "$src/codex"
+cp "$here/setup.sh" "$src/setup.sh"
+
+cat > "$src/agy/install.sh" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_AUTH_JSON:-}${GEMINI_API_KEY:-}${OPENAI_API_KEY:-}" ]; then
+  echo leaked > "$STUB_OUT/agy.leaked"
+fi
+echo "ran" > "$STUB_OUT/agy.ran"
+EOF
+cat > "$src/agy/agy.sh" << 'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$src/agy/test.sh" << 'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+
+cat > "$src/codex/install.sh" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_AUTH_JSON:-}${GEMINI_API_KEY:-}${OPENAI_API_KEY:-}" ]; then
+  echo leaked > "$STUB_OUT/codex.leaked"
+fi
+command -v npm > "$STUB_OUT/codex.npm"
+echo "ran" > "$STUB_OUT/codex.ran"
+EOF
+cat > "$src/codex/codex.sh" << 'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$src/codex/test.sh" << 'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod 755 "$src/setup.sh" \
+  "$src/agy/install.sh" "$src/agy/agy.sh" "$src/agy/test.sh" \
+  "$src/codex/install.sh" "$src/codex/codex.sh" "$src/codex/test.sh"
+
+# 偽の /opt/node* を作る
+opt_root="$work/opt"
+for ver in 22 24; do
+  mkdir -p "$opt_root/node${ver}/bin"
+  cat > "$opt_root/node${ver}/bin/node" << EOF
+#!/usr/bin/env bash
+echo "v${ver}.0.0"
+EOF
+  cat > "$opt_root/node${ver}/bin/npm" << 'EOF'
+#!/usr/bin/env bash
+echo "11.0.0"
+EOF
+  cat > "$opt_root/node${ver}/bin/corepack" << EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = "enable" ] && [ -n "\${COREPACK_LOG:-}" ]; then
+  echo "node${ver}" >> "\$COREPACK_LOG"
+fi
+EOF
+  chmod 755 "$opt_root/node${ver}/bin/node" "$opt_root/node${ver}/bin/npm" "$opt_root/node${ver}/bin/corepack"
+done
+
+# Case 1: .nvmrc なし(かつベース PATH に npm が無い環境)
+home1="$work/home1"
+proj1="$work/proj1"
+out1="$work/out1"
+mkdir -p "$home1" "$proj1" "$out1"
+status1=0
+(
+  cd "$proj1"
+  env -i PATH="/usr/bin:/bin" HOME="$home1" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out1" \
+    AGY_OAUTH_TOKEN="sec1" CODEX_AUTH_JSON="sec2" GEMINI_API_KEY="sec3" OPENAI_API_KEY="sec4" \
+    bash "$src/setup.sh" > /dev/null 2> "$out1/stderr"
+) || status1=$?
+check "Case 1 (.nvmrc なし): 終了コード 0" "$status1" 0
+check "Case 1 (.nvmrc なし): env.sh に PATH が書かれる" "$(cat "$home1/.config/claude-container-setup/env.sh")" 'export PATH="$HOME/.local/bin:$PATH"'
+check "Case 1 (.nvmrc なし): .profile に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home1/.profile")" 1
+check "Case 1 (.nvmrc なし): .bashrc に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home1/.bashrc")" 1
+check "Case 1 (.nvmrc なし): 共通スクリプトがコピーされる" "$([ -x "$home1/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
+check "Case 1 (.nvmrc なし): agy/install.sh が実行される" "$(cat "$out1/agy.ran" 2>/dev/null || echo ng)" ran
+check "Case 1 (.nvmrc なし): codex/install.sh が実行される" "$(cat "$out1/codex.ran" 2>/dev/null || echo ng)" ran
+check "Case 1 (.nvmrc なし): 秘密変数が agy に漏れない" "$([ -e "$out1/agy.leaked" ] && echo leaked || echo clean)" clean
+check "Case 1 (.nvmrc なし): 秘密変数が codex に漏れない" "$([ -e "$out1/codex.leaked" ] && echo leaked || echo clean)" clean
+check "Case 1 (.nvmrc なし): fallback で最新 node24 の npm を見つける" "$(cat "$out1/codex.npm" 2>/dev/null || echo ng)" "$opt_root/node24/bin/npm"
+
+# Case 2: .nvmrc (v24.11.0) あり + 既存の古いマーカー行を置換する
+home2="$work/home2"
+proj2="$work/proj2"
+out2="$work/out2"
+mkdir -p "$home2" "$proj2" "$out2"
+printf 'export PATH="/opt/node22/bin:$PATH" # orderrail-container-node\nexport FOO=bar\n' > "$home2/.profile"
+printf 'export PATH="/opt/node22/bin:$HOME/.local/bin:$PATH" # claude-container-setup-path\n' > "$home2/.bashrc"
+printf '# comment\n  v24.11.0 \n' > "$proj2/.nvmrc"
+status2=0
+(
+  cd "$proj2"
+  env -i PATH="/usr/bin:/bin" HOME="$home2" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out2" COREPACK_LOG="$out2/corepack.log" \
+    bash "$src/setup.sh" > /dev/null 2> "$out2/stderr"
+) || status2=$?
+expected_line2="export PATH=\"${opt_root}/node24/bin:\$HOME/.local/bin:\$PATH\" COREPACK_ENABLE_DOWNLOAD_PROMPT=0"
+check "Case 2 (.nvmrc v24.11.0): 終了コード 0" "$status2" 0
+check "Case 2 (.nvmrc v24.11.0): corepack enable が node24 で実行される" "$(cat "$out2/corepack.log" 2>/dev/null || echo ng)" node24
+check "Case 2 (.nvmrc v24.11.0): env.sh に node24 が書かれる" "$(cat "$home2/.config/claude-container-setup/env.sh")" "$expected_line2"
+check "Case 2 (.nvmrc v24.11.0): .profile の既存設定を残しつつ置換する" "$(grep -c 'FOO=bar' "$home2/.profile"),$(grep -c 'node22' "$home2/.profile"),$(grep -c '# claude-container-setup-path' "$home2/.profile")" "1,0,1"
+check "Case 2 (.nvmrc v24.11.0): .bashrc の古い行が重複しない" "$(grep -c 'node22' "$home2/.bashrc"),$(grep -c '# claude-container-setup-path' "$home2/.bashrc")" "0,1"
+
+# Case 3: .nvmrc が存在しない Node メジャー (99)
+home3="$work/home3"
+proj3="$work/proj3"
+out3="$work/out3"
+mkdir -p "$home3" "$proj3" "$out3"
+printf '99\n' > "$proj3/.nvmrc"
+status3=0
+(
+  cd "$proj3"
+  env -i PATH="/usr/bin:/bin" HOME="$home3" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out3" \
+    bash "$src/setup.sh" > /dev/null 2> "$out3/stderr"
+) || status3=$?
+check "Case 3 (存在しない Node 99): 終了コード 1" "$status3" 1
+check "Case 3 (存在しない Node 99): fallback の PATH が env.sh に書かれる" "$(cat "$home3/.config/claude-container-setup/env.sh")" 'export PATH="$HOME/.local/bin:$PATH"'
+check "Case 3 (存在しない Node 99): .profile に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home3/.profile")" 1
+check "Case 3 (存在しない Node 99): .bashrc に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home3/.bashrc")" 1
+check "Case 3 (存在しない Node 99): agy ステップは継続する" "$(cat "$out3/agy.ran" 2>/dev/null || echo ng)" ran
+check "Case 3 (存在しない Node 99): codex ステップは継続する" "$(cat "$out3/codex.ran" 2>/dev/null || echo ng)" ran
+
+# Case 4: コピー先 (~/.local/share/claude-container-setup/setup.sh) 自体から再実行しても壊れない
+out4="$work/out4"
+mkdir -p "$out4"
+status4=0
+(
+  cd "$proj2"
+  env -i PATH="/usr/bin:/bin" HOME="$home2" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out4" COREPACK_LOG="$out4/corepack.log" \
+    bash "$home2/.local/share/claude-container-setup/setup.sh" > /dev/null 2> "$out4/stderr"
+) || status4=$?
+check "Case 4 (コピー先から再実行): 終了コード 0" "$status4" 0
+check "Case 4 (コピー先から再実行): コピー先が消えない" "$([ -x "$home2/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
+check "Case 4 (コピー先から再実行): .profile のマーカー行が増えない" "$(grep -c '# claude-container-setup-path' "$home2/.profile")" 1
+check "Case 4 (コピー先から再実行): .bashrc のマーカー行が増えない" "$(grep -c '# claude-container-setup-path' "$home2/.bashrc")" 1
+
+if [ "$failures" -gt 0 ]; then
+  echo "${failures} 件が失敗しました" >&2
+  exit 1
+fi
+echo "すべて通りました"
