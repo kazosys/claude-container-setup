@@ -45,53 +45,28 @@ rm -rf "$tmp"
 - `codex` 用: `chatgpt.com`、`auth.openai.com`
 - Playwright を使うプロジェクトがある場合: `cdn.playwright.dev`
 
-### 3. Environment Variables（`Default` 環境に集約）
-
-#### 1 コマンドで発行する（[`issue-seed.sh`](issue-seed.sh) / グローバルスキル [`claude-container-seed`](skills/claude-container-seed/SKILL.md)）
-
-Mac で以下を 1 回実行してグローバルスキルを入れておくと、どのワークスペースからでも AI（Antigravity / Claude Code）に「`EstiRail 用の Codex の種を発行して`」と頼むだけでブラウザログインからクリップボードへのコピーまで行えます。
-
-```sh
-bash install-skill.sh
-```
-
-端末から直接 1 コマンドで発行する場合は以下を実行します。
-
-```sh
-# Codex 用（引数に応じて CODEX_AUTH_JSON_ESTI_RAIL 等をクリップボードへコピー）
-bash issue-seed.sh codex esti-rail
-
-# agy 用（全プロジェクト共通の AGY_OAUTH_TOKEN をクリップボードへコピー）
-bash issue-seed.sh agy
-```
+### 3. Environment Variables と Codex の初回ログイン
 
 #### `AGY_OAUTH_TOKEN`（全プロジェクト共通で 1 つ）
 
-Google OAuth の `refresh_token` はリフレッシュしても入れ替わらないため、`AGY_OAUTH_TOKEN` 1 つを全プロジェクトで共有できます。Mac で `agy` にログインしたあと、`bash issue-seed.sh agy` でクリップボードにコピーして貼ります。
+Google OAuth の `refresh_token` はリフレッシュしても入れ替わらないため、`AGY_OAUTH_TOKEN` 1 つを全プロジェクトで共有できます。Mac で `agy` にログインしたあと、以下でクリップボードにコピーして `Default` 環境の環境変数に貼ります。
 
-#### `CODEX_AUTH`（方法 A: クラウド内で直接ログイン / 方法 B: 環境変数に種を設定）
+```sh
+base64 < ~/.gemini/antigravity-cli/antigravity-oauth-token | tr -d '\n' | pbcopy
+```
 
-ChatGPT ログインの `refresh_token` は使うたびにローテーションし、更新前のトークンは失効するため、プロジェクトごとに独立したログインを使います。
+#### Codex CLI のログイン（プロジェクトごとにスレッド内で 1 回だけ）
 
-- **方法 A（一番手軽・環境変数の追加不要）: Claude Projects のスレッド内でログインする**
-  1. 事前に ChatGPT の **Settings → Security** で Codex の **Device code authentication** を ON にしておきます。
-  2. 新しいプロジェクトのスレッドで **「Codex にログインして」** と頼むと、コンテナに自動配置された [`codex-container-login`](skills/codex-container-login/SKILL.md) スキルが `codex-device-login run` を起動して `https://auth.openai.com/codex/device` とワンタイムコードを表示します。
-  3. ブラウザで承認すると `/mnt/project-files/.codex-auth/auth.json` に保存され、同じプロジェクト内の以降のスレッドにも自動で引き継がれます。
+ChatGPT ログインの `refresh_token` は使うたびにローテーションし、更新前のトークンは失効するため、プロジェクトごとに独立したログインを使います。環境変数の追加は不要です。
 
-- **方法 B: Mac で種（`CODEX_AUTH_JSON_<PROJECT_KEY>`）を発行して `Default` 環境変数に置く**
-  `codex` ラッパーはリポジトリ名（大文字スネークケース）から自動で自分の種だけを選びます。`bash issue-seed.sh codex <repo>`（またはローカルの [`claude-container-seed`](skills/claude-container-seed/SKILL.md) スキル）で発行して `Default` 環境変数に追加してください。
+1. 事前にブラウザ版の ChatGPT でデバイスコード認証（Device code authentication）を有効にしておきます。
+2. 新しいプロジェクトのスレッドを 1 つ開いて **「Codex にログインして」** と送ると、コンテナに自動配置された [`codex-container-login`](skills/codex-container-login/SKILL.md) スキルが `codex-device-login run` を起動し、`https://auth.openai.com/codex/device` とワンタイムコードを表示します。
+3. ブラウザで承認すると `/mnt/project-files/.codex-auth/auth.json` に保存され、同じプロジェクト内の以降のスレッドにも自動で引き継がれます。
 
-| リポジトリ | 環境変数名（方法 B を使う場合） |
-|---|---|
-| `kazosys/order-rail` | `CODEX_AUTH_JSON_ORDER_RAIL` |
-| `kazosys/esti-rail` | `CODEX_AUTH_JSON_ESTI_RAIL` |
-| `kazosys/shift-rail` | `CODEX_AUTH_JSON_SHIFT_RAIL` |
-
-> **重要（無印の `CODEX_AUTH_JSON` は残さない）**:
-> 既に OrderRail で無印の `CODEX_AUTH_JSON` を設定済みの場合は、**同じ値のまま変数名だけを `CODEX_AUTH_JSON_ORDER_RAIL` に変更** してください（再ログイン不要）。無印の `CODEX_AUTH_JSON` を残すと混線の原因になるため削除してください。
+> 任意で `CODEX_AUTH_JSON_<PROJECT_KEY>`（例: `CODEX_AUTH_JSON_ORDER_RAIL`）からの初期復元にも対応しています。無印の `CODEX_AUTH_JSON` を残すと他プロジェクトと混線するため置かないでください。
 
 - **GitHub リポジトリを紐づけていないプロジェクトで Codex を使う場合**:
-  スレッド内で 1 回 `codex login` を実行するか、そのプロジェクトの共有フォルダ `/mnt/project-files/.codex-auth/project-key` にキー名（例: `KAZO_SYSTEM`）を置いたうえで `Default` 環境に `CODEX_AUTH_JSON_KAZO_SYSTEM` を追加してください。
+  同じくスレッド内で **「Codex にログインして」** を 1 回実行するだけで `/mnt/project-files/.codex-auth/auth.json` に保存・引き継ぎされます（`CODEX_AUTH_JSON_<KEY>` を使う場合のみ `/mnt/project-files/.codex-auth/project-key` にキー名を置きます）。
 
 ## テストとキャッシュの更新
 

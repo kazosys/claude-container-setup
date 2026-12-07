@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 全テスト(agy/test.sh・codex/test.sh・setup.sh・issue-seed.sh / install-skill.sh の単体テスト)を実行する。ネットワークは使わない。
+# 全テスト(agy/test.sh・codex/test.sh・setup.sh の単体テスト)を実行する。ネットワークは使わない。
 #
 #   bash test.sh
 set -euo pipefail
@@ -314,60 +314,6 @@ check "Case 6 (設定レスリポジトリ): playwright install chromium が自�
   "$(cat "$out6/playwright.log" 2>/dev/null || echo ng)" "playwright:${real_proj6_repo}:install chromium"
 check "Case 6 (設定レスリポジトリ): .local/bin/claude-container-setup が実行可能" \
   "$([ -x "$home6/.local/bin/claude-container-setup" ] && echo ok || echo ng)" ok
-
-echo "=== issue-seed.sh & install-skill.sh"
-seed_work="$work/seed"
-mkdir -p "$seed_work/tmp"
-cat > "$seed_work/fake-codex" << 'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-[ "${1:-}" = "login" ] || exit 2
-[ -f "${CODEX_HOME}/config.toml" ] || exit 3
-jq -n '{auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: {id_token: "i", access_token: "a", refresh_token: "rt-super-secret-123", account_id: "acc"}, last_refresh: "2026-12-07T10:00:00Z"}' > "${CODEX_HOME}/auth.json"
-EOF
-chmod 755 "$seed_work/fake-codex"
-
-clip_file="$seed_work/clipboard.txt"
-env SHELLOPTS=xtrace TMPDIR="$seed_work/tmp" CLAUDE_SEED_CODEX_BIN="$seed_work/fake-codex" CLAUDE_SEED_CLIPBOARD_FILE="$clip_file" \
-  bash "$here/issue-seed.sh" codex EstiRail > "$seed_work/stdout1" 2> "$seed_work/stderr1"
-clip_prefix="$(cut -c1-24 "$clip_file")"
-check "issue-seed codex (EstiRail): 環境変数名を正規化する" "$(grep -c '^環境変数名: CODEX_AUTH_JSON_ESTI_RAIL$' "$seed_work/stdout1")" 1
-check "issue-seed codex (EstiRail): base64 を復号すると secret が一致する" "$(base64 -d < "$clip_file" | jq -r '.tokens.refresh_token')" "rt-super-secret-123"
-check "issue-seed codex (EstiRail): stdout/stderr に平文や base64 を出さない(xtrace 時も)" \
-  "$(grep -Ec "rt-super-secret-123|${clip_prefix}" "$seed_work/stdout1" "$seed_work/stderr1" | awk -F: '{s+=$2} END{print s+0}')" 0
-check "issue-seed codex (EstiRail): 一時 CODEX_HOME を残さない" "$(find "$seed_work/tmp" -mindepth 1 | wc -l | tr -d '[:space:]')" 0
-
-CLAUDE_SEED_CODEX_BIN="$seed_work/fake-codex" CLAUDE_SEED_CLIPBOARD_FILE="$clip_file" \
-  bash "$here/issue-seed.sh" codex "https://github.com/kazosys/shift-rail.git" > "$seed_work/stdout2" 2> /dev/null
-check "issue-seed codex (git URL): CODEX_AUTH_JSON_SHIFT_RAIL になる" "$(grep -c '^環境変数名: CODEX_AUTH_JSON_SHIFT_RAIL$' "$seed_work/stdout2")" 1
-
-CLAUDE_SEED_CODEX_BIN="$seed_work/fake-codex" CLAUDE_SEED_CLIPBOARD_FILE="$clip_file" \
-  bash "$here/issue-seed.sh" codex "CODEX_AUTH_JSON_STOCK_RAIL" > "$seed_work/stdout3" 2> /dev/null
-check "issue-seed codex (変数名そのまま): 二重接頭辞にしない" "$(grep -c '^環境変数名: CODEX_AUTH_JSON_STOCK_RAIL$' "$seed_work/stdout3")" 1
-
-agy_tok="$seed_work/agy-token"
-jq -n '{token: {access_token: "a", token_type: "Bearer", refresh_token: "agy-secret-456", expiry: "2026-12-07T15:00:00Z"}, auth_method: "oauth"}' > "$agy_tok"
-AGY_TOKEN_FILE="$agy_tok" CLAUDE_SEED_CLIPBOARD_FILE="$clip_file" \
-  bash "$here/issue-seed.sh" agy > "$seed_work/stdout_agy" 2> "$seed_work/stderr_agy"
-agy_clip_prefix="$(cut -c1-24 "$clip_file")"
-check "issue-seed agy: AGY_OAUTH_TOKEN を出力する" "$(grep -c '^環境変数名: AGY_OAUTH_TOKEN$' "$seed_work/stdout_agy")" 1
-check "issue-seed agy: クリップボードに有効なトークンが入る" "$(base64 -d < "$clip_file" | jq -r '.token.refresh_token')" "agy-secret-456"
-check "issue-seed agy: stdout/stderr にトークンを出さない" \
-  "$(grep -Ec "agy-secret-456|${agy_clip_prefix}" "$seed_work/stdout_agy" "$seed_work/stderr_agy" | awk -F: '{s+=$2} END{print s+0}')" 0
-
-agy_missing_status=0
-AGY_TOKEN_FILE="$seed_work/missing-agy-token" CLAUDE_SEED_CLIPBOARD_FILE="$clip_file" \
-  bash "$here/issue-seed.sh" agy > /dev/null 2> /dev/null || agy_missing_status=$?
-check "issue-seed agy (未ログイン): 終了コード 1" "$agy_missing_status" 1
-
-agy_skill_dir="$seed_work/agy-skills"
-claude_skill_dir="$seed_work/claude-skills"
-AGY_GLOBAL_SKILLS_DIR="$agy_skill_dir" CLAUDE_GLOBAL_SKILLS_DIR="$claude_skill_dir" \
-  bash "$here/install-skill.sh" > /dev/null
-check "install-skill.sh: Antigravity グローバルスキルを配置する" \
-  "$([ -f "$agy_skill_dir/claude-container-seed/SKILL.md" ] && [ -x "$agy_skill_dir/claude-container-seed/scripts/issue-seed.sh" ] && echo ok || echo ng)" ok
-check "install-skill.sh: Claude Code グローバルスキルを配置する" \
-  "$([ -f "$claude_skill_dir/claude-container-seed/SKILL.md" ] && [ -x "$claude_skill_dir/claude-container-seed/scripts/issue-seed.sh" ] && echo ok || echo ng)" ok
 
 if [ "$failures" -gt 0 ]; then
   echo "${failures} 件が失敗しました" >&2
