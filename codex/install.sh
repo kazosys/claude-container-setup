@@ -61,4 +61,17 @@ chmod 755 "$tmp"
 mv -f "$tmp" "${BIN_DIR}/codex"
 trap - EXIT
 
+tmp_dl="$(mktemp "${BIN_DIR}/codex-device-login.XXXXXX")"
+trap 'rm -f "$tmp_dl"' EXIT
+wrapper_line="$(printf 'codex_bin=%q' "${BIN_DIR}/codex")"
+WRAPPER_LINE="$wrapper_line" awk '$0 == "codex_bin=\"@@CODEX_WRAPPER_BIN@@\"" { print ENVIRON["WRAPPER_LINE"]; next } { print }' \
+  "${here}/device-login.sh" > "$tmp_dl"
+if ! grep -qxF "$wrapper_line" "$tmp_dl"; then
+  echo "codex/device-login.sh にラッパーのパスを埋め込めませんでした" >&2
+  exit 1
+fi
+chmod 755 "$tmp_dl"
+mv -f "$tmp_dl" "${BIN_DIR}/codex-device-login"
+trap - EXIT
+
 "${BIN_DIR}/codex" --version

@@ -30,6 +30,24 @@ for _v in $(compgen -v CODEX_AUTH_JSON || true); do
 done
 if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_PROJECT_KEY:-}${seed_val:-}${seed_var:-}${project_key:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
 echo "${LC_ALL-unset}" > "$FAKE_LEAK.lc_all"
+if [ "${1:-}" = "login" ] && [ "${2:-}" = "--device-auth" ]; then
+  echo "ran" >> "$FAKE_LEAK.device_runs"
+  echo "Visit https://auth.openai.com/codex/device and enter code ABCD-1234"
+  if [ -z "${FAKE_DEVICE_FAIL:-}" ]; then
+    mkdir -p "$CODEX_HOME"
+    (
+      umask 077
+      jq -n --arg t "${FAKE_DEVICE_TIME:-2026-12-08T00:00:00Z}" --arg rt "${FAKE_DEVICE_RT:-rt-device-1}" \
+        '{auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: {id_token: "i", access_token: "a", refresh_token: $rt, account_id: "acc"}, last_refresh: $t}' > "$CODEX_HOME/auth.json"
+    )
+    exit 0
+  fi
+  exit 1
+fi
+if [ "${1:-}" = "login" ] && [ "${2:-}" = "status" ]; then
+  [ -s "$CODEX_HOME/auth.json" ] && exit 0
+  exit 1
+fi
 if [ -n "${FAKE_REFRESH:-}" ]; then
   jq --arg t "$FAKE_REFRESH" '.last_refresh = $t | .tokens.refresh_token = "rt-refreshed"' "$CODEX_HOME/auth.json" > "$CODEX_HOME/auth.tmp"
   mv "$CODEX_HOME/auth.tmp" "$CODEX_HOME/auth.json"
@@ -41,6 +59,9 @@ chmod 755 "$work/fake-codex"
 REAL_LINE="$(printf 'real=%q' "$work/fake-codex")" \
   awk '$0 == "real=\"@@CODEX_REAL_BIN@@\"" { print ENVIRON["REAL_LINE"]; next } { print }' "$here/codex.sh" > "$work/codex"
 chmod 755 "$work/codex"
+WRAPPER_LINE="$(printf 'codex_bin=%q' "$work/codex")" \
+  awk '$0 == "codex_bin=\"@@CODEX_WRAPPER_BIN@@\"" { print ENVIRON["WRAPPER_LINE"]; next } { print }' "$here/device-login.sh" > "$work/codex-device-login"
+chmod 755 "$work/codex-device-login"
 
 export CODEX_HOME="$work/home" CODEX_AUTH_STORE="$work/project/.codex-auth" CLAUDE_SETUP_CONFIG_DIR="$work/config" FAKE_LEAK="$work/leak"
 local_auth="$CODEX_HOME/auth.json"
@@ -60,7 +81,7 @@ case_no=0
 fresh() {
   if [ "$case_no" -gt 0 ]; then check "ケース ${case_no} で一時ファイルを残さない" "$(leftovers)" 0; fi
   case_no=$((case_no + 1))
-  rm -rf -- "$CODEX_HOME" "$work/project" "$CLAUDE_SETUP_CONFIG_DIR" "$work/cwd" "$FAKE_LEAK" "$FAKE_LEAK.lc_all"
+  rm -rf -- "$CODEX_HOME" "$work/project" "$CLAUDE_SETUP_CONFIG_DIR" "$work/cwd" "$FAKE_LEAK" "$FAKE_LEAK.lc_all" "$FAKE_LEAK.device_runs"
   mkdir -p "$work/project" "$work/cwd"
   cd "$work/cwd"
 }
@@ -193,6 +214,41 @@ traced_seed="$(seed 2026-12-02T00:00:00Z rt-traced)"
 env SHELLOPTS=xtrace CODEX_AUTH_JSON_ORDER_RAIL="$traced_seed" "$work/codex" exec test > /dev/null 2> "$work/stderr" || true
 check "パターン B (xtrace): トレースが有効でも種をログに出さない" "$(grep -c "${traced_seed:0:24}" "$work/stderr" || true)" 0
 check "パターン B (xtrace): トレースが有効でも書き戻す" "$(rt "$local_auth")" rt-traced
+
+# デバイスコード認証補助 (codex-device-login) と login サブコマンド
+fresh
+git init -q "$work/cwd/stock-rail"
+git -C "$work/cwd/stock-rail" remote add origin "https://github.com/kazosys/stock-rail.git"
+cd "$work/cwd/stock-rail"
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  "$work/codex" login status > /dev/null 2> "$work/stderr" || true
+check "login サブコマンドでは CODEX_AUTH_JSON_<KEY> 未設定の案内を出さない" "$(grep -c CODEX_AUTH_JSON_STOCK_RAIL "$work/stderr" || true)" 0
+
+dl_status=0
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  "$work/codex-device-login" check > "$work/dl_out" 2> "$work/dl_err" || dl_status=$?
+check "codex-device-login check (未ログイン): 終了コード 1" "$dl_status" 1
+
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  "$work/codex-device-login" run > "$work/dl_out" 2> "$work/dl_err"
+check "codex-device-login run: URL とワンタイムコードを出力する" "$(grep -c 'ABCD-1234' "$work/dl_out")" 1
+check "codex-device-login run: 手元に auth.json (600) を保存する" "$(rt "$local_auth"),$(mode "$local_auth")" "rt-device-1,600"
+check "codex-device-login run: 共有フォルダに auth.json (600) を書き戻す" "$(rt "$store_auth"),$(mode "$store_auth")" "rt-device-1,600"
+check "codex-device-login run: トークン値を stdout/stderr に出さない" "$(grep -Ec 'rt-device-1' "$work/dl_out" "$work/dl_err" | awk -F: '{s+=$2} END{print s+0}')" 0
+
+# 別スレッド(ローカルのみ空)でも check が共有フォルダから同期して 0 を返す
+rm -f "$local_auth"
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  "$work/codex-device-login" check > "$work/dl_out" 2> "$work/dl_err"
+check "codex-device-login check (共有フォルダ同期): 終了コード 0 で手元に戻る" "$(rt "$local_auth")" rt-device-1
+
+# ログイン済みなら run はスキップ、--force なら再ログインして共有フォルダを更新
+"$work/codex-device-login" run > /dev/null 2> /dev/null
+check "codex-device-login run (ログイン済み): login --device-auth を再実行しない" "$(wc -l < "$FAKE_LEAK.device_runs" | tr -d '[:space:]')" 1
+
+FAKE_DEVICE_RT="rt-device-2" FAKE_DEVICE_TIME="2026-12-09T00:00:00Z" \
+  "$work/codex-device-login" run --force > /dev/null 2> /dev/null
+check "codex-device-login run --force: 再ログインして共有フォルダを更新する" "$(wc -l < "$FAKE_LEAK.device_runs" | tr -d '[:space:]'),$(rt "$store_auth")" "2,rt-device-2"
 
 check "ケース ${case_no} で一時ファイルを残さない" "$(leftovers)" 0
 

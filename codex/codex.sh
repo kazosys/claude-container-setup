@@ -118,7 +118,7 @@ fi
 
 is_meta_cmd=""
 case "${1:-}" in
-  --version | -V | --help | -h) is_meta_cmd=1 ;;
+  --version | -V | --help | -h | login | logout) is_meta_cmd=1 ;;
 esac
 
 unset AGY_OAUTH_TOKEN CODEX_PROJECT_KEY

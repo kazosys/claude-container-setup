@@ -7,10 +7,10 @@ Claude Projects の各スレッドが使うコンテナに `agy` CLI と `codex`
 
 - **`agy` CLI の導入と自動ログイン復元** ([`agy/install.sh`](agy/install.sh) / [`agy/agy.sh`](agy/agy.sh)):
   公式インストーラで `~/.local/share/agy-cli/agy` を入れ、初回起動時に環境変数 `AGY_OAUTH_TOKEN`（`~/.gemini/antigravity-cli/antigravity-oauth-token` の base64）からログイン情報を復元するラッパーを `~/.local/bin/agy` に配置します。種は本体起動前に `unset` して渡しません。
-- **`codex` CLI の導入とプロジェクト別自動同期** ([`codex/install.sh`](codex/install.sh) / [`codex/codex.sh`](codex/codex.sh)):
-  `@openai/codex`（既定 `0.174.0`、`CODEX_CLI_VERSION` で変更可）を `~/.local/share/codex-cli` に入れ、起動前後で手元（`${CODEX_HOME:-~/.codex}/auth.json`）・共有フォルダ（`${CODEX_AUTH_STORE:-/mnt/project-files/.codex-auth}/auth.json`）・プロジェクト別種（`CODEX_AUTH_JSON_<PROJECT_KEY>`）の `last_refresh` を比較して最新のものを同期するラッパーを `~/.local/bin/codex` に配置します。
-- **`PATH`・Node.js・リポジトリ依存の自動導入** ([`setup.sh`](setup.sh)):
-  `~/.local/bin` を `~/.profile`（ログインシェル）と `~/.bashrc` の先頭に足し、手で再実行するための `claude-container-setup` コマンドも配置します。カレントディレクトリまたは直下サブディレクトリ（例: `order-rail/.nvmrc`）に `.nvmrc` がある場合は `/opt/node<メジャー>/bin` と `corepack enable` を有効にし、非ログインシェル（Claude の Bash ツール）でも優先されるよう `~/.local/bin` にも `node` / `npm` / `npx` / `corepack` / `pnpm` 等のシムを配置します。`--with-project` を付けると、リポジトリに `scripts/container/setup.sh` がある場合はそれを実行し、無い場合はロックファイルに応じた依存インストール（`pnpm install --frozen-lockfile` / `npm ci` / `yarn install`）と、Playwright が入っていれば `playwright install chromium` まで自動実行します。
+- **`codex` CLI の導入とプロジェクト別自動同期** ([`codex/install.sh`](codex/install.sh) / [`codex/codex.sh`](codex/codex.sh) / [`codex/device-login.sh`](codex/device-login.sh)):
+  `@openai/codex`（既定 `0.174.0`、`CODEX_CLI_VERSION` で変更可）を `~/.local/share/codex-cli` に入れ、起動前後で手元（`${CODEX_HOME:-~/.codex}/auth.json`）・共有フォルダ（`${CODEX_AUTH_STORE:-/mnt/project-files/.codex-auth}/auth.json`）・プロジェクト別種（`CODEX_AUTH_JSON_<PROJECT_KEY>`）の `last_refresh` を比較して最新のものを同期するラッパー `~/.local/bin/codex` と、クラウド内でデバイスコード認証を行う `~/.local/bin/codex-device-login` を配置します。
+- **`PATH`・Node.js・スキル・リポジトリ依存の自動導入** ([`setup.sh`](setup.sh)):
+  `~/.local/bin` を `~/.profile`（ログインシェル）と `~/.bashrc` の先頭に足し、手で再実行するための `claude-container-setup` コマンドとコンテナ用スキル [`codex-container-login`](skills/codex-container-login/SKILL.md) を配置します。チェックアウト先に `.nvmrc` がある場合は `/opt/node<メジャー>/bin` と `corepack enable` を有効にし、非ログインシェル（Claude の Bash ツール）でも優先されるよう `~/.local/bin` にも `node` / `npm` / `npx` / `corepack` / `pnpm` 等のシムを配置します。`--with-project` を付けると、リポジトリに `scripts/container/setup.sh` がある場合はそれを実行し、無い場合はロックファイルに応じた依存インストール（`pnpm install --frozen-lockfile` / `npm ci` / `yarn install`）と、Playwright が入っていれば `playwright install chromium` まで自動実行します。
 
 ## Claude Projects の `Default` 環境設定手順
 
@@ -69,18 +69,26 @@ bash issue-seed.sh agy
 
 Google OAuth の `refresh_token` はリフレッシュしても入れ替わらないため、`AGY_OAUTH_TOKEN` 1 つを全プロジェクトで共有できます。Mac で `agy` にログインしたあと、`bash issue-seed.sh agy` でクリップボードにコピーして貼ります。
 
-#### `CODEX_AUTH_JSON_<PROJECT_KEY>`（プロジェクトごとに変数を分ける）
+#### `CODEX_AUTH`（方法 A: クラウド内で直接ログイン / 方法 B: 環境変数に種を設定）
 
-ChatGPT ログインの `refresh_token` は使うたびにローテーションし、更新前のトークンは失効します。`codex` ラッパーはリポジトリ名（大文字スネークケース）から自動で自分の種だけを選びます。
+ChatGPT ログインの `refresh_token` は使うたびにローテーションし、更新前のトークンは失効するため、プロジェクトごとに独立したログインを使います。
 
-| リポジトリ | 環境変数名 |
+- **方法 A（一番手軽・環境変数の追加不要）: Claude Projects のスレッド内でログインする**
+  1. 事前に ChatGPT の **Settings → Security** で Codex の **Device code authentication** を ON にしておきます。
+  2. 新しいプロジェクトのスレッドで **「Codex にログインして」** と頼むと、コンテナに自動配置された [`codex-container-login`](skills/codex-container-login/SKILL.md) スキルが `codex-device-login run` を起動して `https://auth.openai.com/codex/device` とワンタイムコードを表示します。
+  3. ブラウザで承認すると `/mnt/project-files/.codex-auth/auth.json` に保存され、同じプロジェクト内の以降のスレッドにも自動で引き継がれます。
+
+- **方法 B: Mac で種（`CODEX_AUTH_JSON_<PROJECT_KEY>`）を発行して `Default` 環境変数に置く**
+  `codex` ラッパーはリポジトリ名（大文字スネークケース）から自動で自分の種だけを選びます。`bash issue-seed.sh codex <repo>`（またはローカルの [`claude-container-seed`](skills/claude-container-seed/SKILL.md) スキル）で発行して `Default` 環境変数に追加してください。
+
+| リポジトリ | 環境変数名（方法 B を使う場合） |
 |---|---|
 | `kazosys/order-rail` | `CODEX_AUTH_JSON_ORDER_RAIL` |
 | `kazosys/esti-rail` | `CODEX_AUTH_JSON_ESTI_RAIL` |
 | `kazosys/shift-rail` | `CODEX_AUTH_JSON_SHIFT_RAIL` |
 
 > **重要（無印の `CODEX_AUTH_JSON` は残さない）**:
-> 既に OrderRail で無印の `CODEX_AUTH_JSON` を設定済みの場合は、**同じ値のまま変数名だけを `CODEX_AUTH_JSON_ORDER_RAIL` に変更** してください（再ログイン不要）。他のプロジェクトを追加するときは、`bash issue-seed.sh codex <repo>`（または AI へ依頼）でプロジェクトごとに独立したセッションを発行して追加します。無印の `CODEX_AUTH_JSON` を残すと混線の原因になるため削除してください。
+> 既に OrderRail で無印の `CODEX_AUTH_JSON` を設定済みの場合は、**同じ値のまま変数名だけを `CODEX_AUTH_JSON_ORDER_RAIL` に変更** してください（再ログイン不要）。無印の `CODEX_AUTH_JSON` を残すと混線の原因になるため削除してください。
 
 - **GitHub リポジトリを紐づけていないプロジェクトで Codex を使う場合**:
   スレッド内で 1 回 `codex login` を実行するか、そのプロジェクトの共有フォルダ `/mnt/project-files/.codex-auth/project-key` にキー名（例: `KAZO_SYSTEM`）を置いたうえで `Default` 環境に `CODEX_AUTH_JSON_KAZO_SYSTEM` を追加してください。

@@ -29,6 +29,7 @@ opt_root="${CLAUDE_SETUP_OPT_ROOT:-/opt}"
 local_bin="${CLAUDE_SETUP_BIN_DIR:-${HOME}/.local/bin}"
 install_copy="${HOME}/.local/share/claude-container-setup"
 config_dir="${CLAUDE_SETUP_CONFIG_DIR:-${HOME}/.config/claude-container-setup}"
+container_skills_dir="${CLAUDE_CONTAINER_SKILLS_DIR:-${HOME}/.claude/skills}"
 env_file="${config_dir}/env.sh"
 project_key_file="${config_dir}/project-key"
 marker="# claude-container-setup-path"
@@ -56,9 +57,12 @@ sync_toolkit() {
     rm -rf "$tmp_copy"
     return 1
   fi
+  if [ -d "${here}/skills" ]; then
+    cp -R "${here}/skills" "$tmp_copy/" || { rm -rf "$tmp_copy"; return 1; }
+  fi
   chmod 755 "$tmp_copy/setup.sh" \
     "$tmp_copy/agy/install.sh" "$tmp_copy/agy/agy.sh" "$tmp_copy/agy/test.sh" \
-    "$tmp_copy/codex/install.sh" "$tmp_copy/codex/codex.sh" "$tmp_copy/codex/test.sh" 2>/dev/null || true
+    "$tmp_copy/codex/install.sh" "$tmp_copy/codex/codex.sh" "$tmp_copy/codex/device-login.sh" "$tmp_copy/codex/test.sh" 2>/dev/null || true
   rm -rf "$install_copy"
   mv "$tmp_copy" "$install_copy"
 }
@@ -276,6 +280,15 @@ fi
 step "agy" bash "${here}/agy/install.sh"
 step "Codex" bash "${here}/codex/install.sh"
 
+install_container_skills() {
+  local src_skill="${here}/skills/codex-container-login/SKILL.md"
+  local dst_dir="${container_skills_dir}/codex-container-login"
+  [ -f "$src_skill" ] || return 0
+  mkdir -p "$dst_dir" || return 1
+  cp "$src_skill" "${dst_dir}/SKILL.md"
+}
+step "コンテナ用スキル" install_container_skills
+
 setup_repo_dir() {
   local repo_dir="$1" label="$2" hook="${1}/scripts/container/setup.sh"
   if [ -f "$hook" ] && [ ! "$hook" -ef "${BASH_SOURCE[0]}" ]; then
@@ -319,6 +332,7 @@ if [ "$run_project_hooks" -eq 1 ]; then
 
   ag_bin="${AGY_CLI_BIN_DIR:-${HOME}/.local/bin}/agy"
   cx_bin="${CODEX_CLI_BIN_DIR:-${HOME}/.local/bin}/codex"
+  cx_dl_bin="${CODEX_CLI_BIN_DIR:-${HOME}/.local/bin}/codex-device-login"
   if ! grep -qF "$marker" "${HOME}/.profile" 2>/dev/null || ! grep -qF "$marker" "${HOME}/.bashrc" 2>/dev/null; then
     step "PATH の再反映" setup_path_and_node
   fi
@@ -332,8 +346,11 @@ if [ "$run_project_hooks" -eq 1 ]; then
   if [ ! -x "$ag_bin" ] || ! grep -qF '# agy-multi-project-wrapper' "$ag_bin" 2>/dev/null; then
     step "agy ラッパーの再反映" bash "${here}/agy/install.sh"
   fi
-  if [ ! -x "$cx_bin" ] || ! grep -qF '# codex-multi-project-wrapper' "$cx_bin" 2>/dev/null; then
+  if [ ! -x "$cx_bin" ] || ! grep -qF '# codex-multi-project-wrapper' "$cx_bin" 2>/dev/null || [ ! -x "$cx_dl_bin" ]; then
     step "Codex ラッパーの再反映" bash "${here}/codex/install.sh"
+  fi
+  if [ -f "${here}/skills/codex-container-login/SKILL.md" ] && [ ! -f "${container_skills_dir}/codex-container-login/SKILL.md" ]; then
+    step "コンテナ用スキルの再反映" install_container_skills
   fi
 fi
 

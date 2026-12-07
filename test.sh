@@ -23,8 +23,9 @@ check() {
 
 # スタブ用の共通ソースツリーを作る
 src="$work/src"
-mkdir -p "$src/agy" "$src/codex"
+mkdir -p "$src/agy" "$src/codex" "$src/skills/codex-container-login"
 cp "$here/setup.sh" "$src/setup.sh"
+cp "$here/skills/codex-container-login/SKILL.md" "$src/skills/codex-container-login/SKILL.md"
 
 cat > "$src/agy/install.sh" << 'EOF'
 #!/usr/bin/env bash
@@ -80,9 +81,18 @@ cat > "$bin_dir/codex" << 'WRAP'
 exit 0
 WRAP
 chmod 755 "$bin_dir/codex"
+cat > "$bin_dir/codex-device-login" << 'WRAP'
+#!/usr/bin/env bash
+exit 0
+WRAP
+chmod 755 "$bin_dir/codex-device-login"
 echo "ran" >> "$STUB_OUT/codex.ran"
 EOF
 cat > "$src/codex/codex.sh" << 'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$src/codex/device-login.sh" << 'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
@@ -92,7 +102,7 @@ exit 0
 EOF
 chmod 755 "$src/setup.sh" \
   "$src/agy/install.sh" "$src/agy/agy.sh" "$src/agy/test.sh" \
-  "$src/codex/install.sh" "$src/codex/codex.sh" "$src/codex/test.sh"
+  "$src/codex/install.sh" "$src/codex/codex.sh" "$src/codex/device-login.sh" "$src/codex/test.sh"
 
 # 偽の /opt/node* を作る
 opt_root="$work/opt"
@@ -171,6 +181,7 @@ check "Case 1 (.nvmrc なし): .profile に 1 行書かれる" "$(grep -c '# cla
 check "Case 1 (.nvmrc なし): .bashrc に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home1/.bashrc")" 1
 check "Case 1 (.nvmrc なし): .local/bin に node シムを作らない" "$([ ! -e "$home1/.local/bin/node" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): .local/bin/claude-container-setup を置く" "$([ -x "$home1/.local/bin/claude-container-setup" ] && echo ok || echo ng)" ok
+check "Case 1 (.nvmrc なし): コンテナ用 codex-container-login スキルを置く" "$([ -f "$home1/.claude/skills/codex-container-login/SKILL.md" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): 共通スクリプトがコピーされる" "$([ -x "$home1/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): agy/install.sh が実行される" "$(cat "$out1/agy.ran" 2>/dev/null || echo ng)" ran
 check "Case 1 (.nvmrc なし): codex/install.sh が実行される" "$(cat "$out1/codex.ran" 2>/dev/null || echo ng)" ran
