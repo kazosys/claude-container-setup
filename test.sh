@@ -108,8 +108,13 @@ echo "11.0.0"
 EOF
   cat > "$opt_root/node${ver}/bin/corepack" << EOF
 #!/usr/bin/env bash
-if [ "\${1:-}" = "enable" ] && [ -n "\${COREPACK_LOG:-}" ]; then
-  echo "node${ver}" >> "\$COREPACK_LOG"
+if [ "\${1:-}" = "enable" ]; then
+  if [ -n "\${COREPACK_LOG:-}" ]; then echo "node${ver}" >> "\$COREPACK_LOG"; fi
+  cat > "$opt_root/node${ver}/bin/pnpm" << 'PNPM'
+#!/usr/bin/env bash
+echo "pnpm-on-\$(node -v)-prompt=\${COREPACK_ENABLE_DOWNLOAD_PROMPT:-unset}"
+PNPM
+  chmod 755 "$opt_root/node${ver}/bin/pnpm"
 fi
 EOF
   chmod 755 "$opt_root/node${ver}/bin/node" "$opt_root/node${ver}/bin/npm" "$opt_root/node${ver}/bin/corepack"
@@ -132,6 +137,7 @@ check "Case 1 (.nvmrc なし): 終了コード 0" "$status1" 0
 check "Case 1 (.nvmrc なし): env.sh に PATH が書かれる" "$(cat "$home1/.config/claude-container-setup/env.sh")" 'export PATH="$HOME/.local/bin:$PATH"'
 check "Case 1 (.nvmrc なし): .profile に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home1/.profile")" 1
 check "Case 1 (.nvmrc なし): .bashrc に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home1/.bashrc")" 1
+check "Case 1 (.nvmrc なし): .local/bin に node シムを作らない" "$([ ! -e "$home1/.local/bin/node" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): 共通スクリプトがコピーされる" "$([ -x "$home1/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): agy/install.sh が実行される" "$(cat "$out1/agy.ran" 2>/dev/null || echo ng)" ran
 check "Case 1 (.nvmrc なし): codex/install.sh が実行される" "$(cat "$out1/codex.ran" 2>/dev/null || echo ng)" ran
@@ -139,7 +145,7 @@ check "Case 1 (.nvmrc なし): 秘密変数が agy に漏れない" "$([ -e "$ou
 check "Case 1 (.nvmrc なし): 秘密変数が codex に漏れない" "$([ -e "$out1/codex.leaked" ] && echo leaked || echo clean)" clean
 check "Case 1 (.nvmrc なし): fallback で最新 node24 の npm を見つける" "$(cat "$out1/codex.npm" 2>/dev/null || echo ng)" "$opt_root/node24/bin/npm"
 
-# Case 2: .nvmrc (v24.11.0) あり + 既存の古いマーカー行を置換する
+# Case 2: .nvmrc (v24.11.0) あり + 既存の古いマーカー行を置換 + 非ログインシェルでの Node 24 / pnpm 確認
 home2="$work/home2"
 proj2="$work/proj2"
 out2="$work/out2"
@@ -159,12 +165,19 @@ check "Case 2 (.nvmrc v24.11.0): corepack enable が node24 で実行される" 
 check "Case 2 (.nvmrc v24.11.0): env.sh に node24 が書かれる" "$(cat "$home2/.config/claude-container-setup/env.sh")" "$expected_line2"
 check "Case 2 (.nvmrc v24.11.0): .profile の既存設定を残しつつ置換する" "$(grep -c 'FOO=bar' "$home2/.profile"),$(grep -c 'node22' "$home2/.profile"),$(grep -c '# claude-container-setup-path' "$home2/.profile")" "1,0,1"
 check "Case 2 (.nvmrc v24.11.0): .bashrc の古い行が重複しない" "$(grep -c 'node22' "$home2/.bashrc"),$(grep -c '# claude-container-setup-path' "$home2/.bashrc")" "0,1"
+check "Case 2 (非ログインシェル): node22 が PATH にあっても .local/bin 経由で v24.0.0 が呼ばれる" \
+  "$(env -i PATH="$home2/.local/bin:$opt_root/node22/bin:/usr/bin:/bin" HOME="$home2" node -v)" v24.0.0
+check "Case 2 (非ログインシェル): .local/bin/pnpm が v24.0.0 と prompt=0 で呼ばれる" \
+  "$(env -i PATH="$home2/.local/bin:$opt_root/node22/bin:/usr/bin:/bin" HOME="$home2" pnpm -v)" "pnpm-on-v24.0.0-prompt=0"
 
-# Case 3: .nvmrc が存在しない Node メジャー (99)
+# Case 3: .nvmrc が存在しない Node メジャー (99) + 古いシムを片付ける
 home3="$work/home3"
 proj3="$work/proj3"
 out3="$work/out3"
-mkdir -p "$home3" "$proj3" "$out3"
+mkdir -p "$home3/.local/bin" "$proj3" "$out3"
+ln -sfn "$opt_root/node24/bin/node" "$home3/.local/bin/node"
+printf '#!/usr/bin/env bash\n# claude-container-setup-node-wrapper\nexit 0\n' > "$home3/.local/bin/pnpm"
+chmod 755 "$home3/.local/bin/pnpm"
 printf '99\n' > "$proj3/.nvmrc"
 status3=0
 (
@@ -176,6 +189,7 @@ check "Case 3 (存在しない Node 99): 終了コード 1" "$status3" 1
 check "Case 3 (存在しない Node 99): fallback の PATH が env.sh に書かれる" "$(cat "$home3/.config/claude-container-setup/env.sh")" 'export PATH="$HOME/.local/bin:$PATH"'
 check "Case 3 (存在しない Node 99): .profile に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home3/.profile")" 1
 check "Case 3 (存在しない Node 99): .bashrc に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home3/.bashrc")" 1
+check "Case 3 (存在しない Node 99): 古い node シムと pnpm ラッパーを消す" "$([ ! -e "$home3/.local/bin/node" ] && [ ! -e "$home3/.local/bin/pnpm" ] && echo ok || echo ng)" ok
 check "Case 3 (存在しない Node 99): agy ステップは継続する" "$(cat "$out3/agy.ran" 2>/dev/null || echo ng)" ran
 check "Case 3 (存在しない Node 99): codex ステップは継続する" "$(cat "$out3/codex.ran" 2>/dev/null || echo ng)" ran
 
@@ -208,6 +222,7 @@ node -v > "$STUB_OUT/hook.node"
 echo 'export PATH="/opt/node24/bin:$HOME/.local/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 # orderrail-container-node' > "$HOME/.profile"
 printf '#!/usr/bin/env bash\n# old-single-project-codex-wrapper\nexit 0\n' > "$HOME/.local/bin/codex"
 chmod 755 "$HOME/.local/bin/codex"
+rm -f "$HOME/.local/bin/node" "$HOME/.local/bin/pnpm"
 EOF
 chmod 755 "$proj5/order-rail/scripts/container/setup.sh"
 status5=0
@@ -223,6 +238,9 @@ check "Case 5 (親ディレクトリ + --with-project): ORDER_RAIL を project-k
 check "Case 5 (親ディレクトリ + --with-project): 子フックが node24 の PATH で動く" "$(cat "$out5/hook.node" 2>/dev/null || echo ng)" v24.0.0
 check "Case 5 (親ディレクトリ + --with-project): 上書きされた .profile を修復する" "$(grep -c '# claude-container-setup-path' "$home5/.profile")" 1
 check "Case 5 (親ディレクトリ + --with-project): 上書きされた codex ラッパーを修復する" "$(grep -c '# codex-multi-project-wrapper' "$home5/.local/bin/codex")" 1
+check "Case 5 (親ディレクトリ + --with-project): 消された node シムと pnpm ラッパーを修復する" \
+  "$(env -i PATH="$home5/.local/bin:$opt_root/node22/bin:/usr/bin:/bin" HOME="$home5" node -v),$(env -i PATH="$home5/.local/bin:$opt_root/node22/bin:/usr/bin:/bin" HOME="$home5" pnpm -v)" \
+  "v24.0.0,pnpm-on-v24.0.0-prompt=0"
 
 if [ "$failures" -gt 0 ]; then
   echo "${failures} 件が失敗しました" >&2

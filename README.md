@@ -10,7 +10,7 @@ Claude Projects の各スレッドが使うコンテナに `agy` CLI と `codex`
 - **`codex` CLI の導入とプロジェクト別自動同期** ([`codex/install.sh`](codex/install.sh) / [`codex/codex.sh`](codex/codex.sh)):
   `@openai/codex`（既定 `0.174.0`、`CODEX_CLI_VERSION` で変更可）を `~/.local/share/codex-cli` に入れ、起動前後で手元（`${CODEX_HOME:-~/.codex}/auth.json`）・共有フォルダ（`${CODEX_AUTH_STORE:-/mnt/project-files/.codex-auth}/auth.json`）・プロジェクト別種（`CODEX_AUTH_JSON_<PROJECT_KEY>`）の `last_refresh` を比較して最新のものを同期するラッパーを `~/.local/bin/codex` に配置します。
 - **`PATH`・Node.js・プロジェクト固有フックの実行** ([`setup.sh`](setup.sh)):
-  `~/.local/bin` を `~/.profile`（Claude のコマンド実行が読むログインシェル）と `~/.bashrc` の先頭に足します。カレントディレクトリまたは直下サブディレクトリ（例: `order-rail/.nvmrc`）に `.nvmrc` がある場合は `/opt/node<メジャー>/bin` を先頭に置き、`corepack enable` を実行します。`--with-project` を付けると `./scripts/container/setup.sh` または `./*/scripts/container/setup.sh` を続けて実行し、旧スクリプトが上書きした設定やラッパーも自己修復します。
+  `~/.local/bin` を `~/.profile`（ログインシェル）と `~/.bashrc` の先頭に足します。カレントディレクトリまたは直下サブディレクトリ（例: `order-rail/.nvmrc`）に `.nvmrc` がある場合は `/opt/node<メジャー>/bin` と `corepack enable` を有効にし、非ログインシェル（Claude の Bash ツール）でも優先されるよう `~/.local/bin` にも `node` / `npm` / `npx` / `corepack` / `pnpm` 等のシムを配置します。`--with-project` を付けると `./scripts/container/setup.sh` または `./*/scripts/container/setup.sh` を続けて実行し、旧スクリプトが上書きした設定やラッパーも自己修復します。
 
 ## Claude Projects の `Default` 環境設定手順
 
@@ -18,7 +18,7 @@ Claude Projects の各スレッドが使うコンテナに `agy` CLI と `codex`
 
 ### 1. Setup Script（`Default` 環境に 1 回だけ設定）
 
-`Default` 環境の **セットアップスクリプト** に以下を設定します（`v1.0.1` の部分はリリースしたタグに合わせてください）。
+`Default` 環境の **セットアップスクリプト** に以下を設定します（`v1.0.2` の部分はリリースしたタグに合わせてください）。
 
 ```bash
 set -uo pipefail
@@ -26,7 +26,7 @@ unset AGY_OAUTH_TOKEN GEMINI_API_KEY OPENAI_API_KEY CODEX_PROJECT_KEY
 for _v in $(compgen -v CODEX_AUTH_JSON || true); do case "$_v" in CODEX_AUTH_JSON|CODEX_AUTH_JSON_*) unset -v "$_v" ;; esac; done
 
 tmp="$(mktemp -d)"
-if curl -fsSL https://codeload.github.com/kazosys/claude-container-setup/tar.gz/refs/tags/v1.0.1 \
+if curl -fsSL https://codeload.github.com/kazosys/claude-container-setup/tar.gz/refs/tags/v1.0.2 \
   | tar -xz -C "$tmp" --strip-components=1; then
   bash "$tmp/setup.sh" --with-project || true
 else

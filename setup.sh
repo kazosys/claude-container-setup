@@ -26,11 +26,14 @@ unset -v _v
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 project_dir="$PWD"
 opt_root="${CLAUDE_SETUP_OPT_ROOT:-/opt}"
+local_bin="${CLAUDE_SETUP_BIN_DIR:-${HOME}/.local/bin}"
 install_copy="${HOME}/.local/share/claude-container-setup"
 config_dir="${CLAUDE_SETUP_CONFIG_DIR:-${HOME}/.config/claude-container-setup}"
 env_file="${config_dir}/env.sh"
 project_key_file="${config_dir}/project-key"
 marker="# claude-container-setup-path"
+node_wrapper_marker="# claude-container-setup-node-wrapper"
+selected_node_bin=""
 
 failed=()
 step() {
@@ -132,11 +135,55 @@ write_path_config() {
   put_path_line "${HOME}/.profile" "$line" && put_path_line "${HOME}/.bashrc" "$line"
 }
 
+clear_node_shims() {
+  local tool dst target
+  for tool in node npm npx corepack pnpm pnpx yarn yarnpkg; do
+    dst="${local_bin}/${tool}"
+    if [ -L "$dst" ]; then
+      target="$(readlink "$dst" 2>/dev/null || true)"
+      case "$target" in
+        "${opt_root}/node"*) rm -f "$dst" ;;
+      esac
+    elif [ -f "$dst" ] && grep -qF "$node_wrapper_marker" "$dst" 2>/dev/null; then
+      rm -f "$dst"
+    fi
+  done
+}
+
+install_node_shims() {
+  local node_bin="$1" tool q_bin q_tool tmp
+  mkdir -p "$local_bin" || return 1
+  clear_node_shims || return 1
+  for tool in node npm npx; do
+    if [ -x "${node_bin}/${tool}" ] || [ -L "${node_bin}/${tool}" ]; then
+      ln -sfn "${node_bin}/${tool}" "${local_bin}/${tool}" || return 1
+    fi
+  done
+  q_bin="$(printf '%q' "$node_bin")"
+  for tool in corepack pnpm pnpx yarn yarnpkg; do
+    if [ -x "${node_bin}/${tool}" ] || [ -L "${node_bin}/${tool}" ]; then
+      q_tool="$(printf '%q' "${node_bin}/${tool}")"
+      tmp="$(mktemp "${local_bin}/${tool}.XXXXXX")" || return 1
+      if ! {
+        printf '#!/usr/bin/env bash\n'
+        printf '%s\n' "$node_wrapper_marker"
+        printf 'export COREPACK_ENABLE_DOWNLOAD_PROMPT="${COREPACK_ENABLE_DOWNLOAD_PROMPT:-0}"\n'
+        printf 'PATH=%s:"$PATH" exec %s ${1+"$@"}\n' "$q_bin" "$q_tool"
+      } > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+      fi
+      chmod 755 "$tmp" && mv -f "$tmp" "${local_bin}/${tool}" || { rm -f "$tmp"; return 1; }
+    fi
+  done
+}
+
 setup_path_and_node() {
   local default_line='export PATH="$HOME/.local/bin:$PATH"'
   local nvmrc_files=() f="" raw_nvmrc="" ver="" node_major=""
   local max_major="" distinct_count=0 seen_majors=" "
   local node_bin="" path_line=""
+  selected_node_bin=""
 
   if [ -f "${project_dir}/.nvmrc" ]; then
     nvmrc_files+=("${project_dir}/.nvmrc")
@@ -147,6 +194,7 @@ setup_path_and_node() {
   fi
 
   if [ "${#nvmrc_files[@]}" -eq 0 ]; then
+    clear_node_shims || true
     write_path_config "$default_line"
     return $?
   fi
@@ -156,11 +204,13 @@ setup_path_and_node() {
     ver="${raw_nvmrc#[vV]}"
     node_major="${ver%%.*}"
     if [[ ! "$node_major" =~ ^[0-9]+$ ]]; then
+      clear_node_shims || true
       write_path_config "$default_line" || true
       echo "${f}(${raw_nvmrc})から Node のメジャー番号を読めませんでした。" >&2
       return 1
     fi
     if [ ! -x "${opt_root}/node${node_major}/bin/node" ]; then
+      clear_node_shims || true
       write_path_config "$default_line" || true
       echo "${opt_root}/node${node_major}/bin/node がありません。コンテナの Node の配置を確認してください。" >&2
       return 1
@@ -183,9 +233,17 @@ setup_path_and_node() {
 
   node_bin="${opt_root}/node${max_major}/bin"
   if ! PATH="${node_bin}:${PATH}" corepack enable; then
+    clear_node_shims || true
     write_path_config "$default_line" || true
     return 1
   fi
+
+  if ! install_node_shims "$node_bin"; then
+    clear_node_shims || true
+    write_path_config "$default_line" || true
+    return 1
+  fi
+  selected_node_bin="$node_bin"
 
   path_line="export PATH=\"${node_bin}:\$HOME/.local/bin:\$PATH\" COREPACK_ENABLE_DOWNLOAD_PROMPT=0"
   write_path_config "$path_line"
@@ -229,6 +287,13 @@ if [ "$run_project_hooks" -eq 1 ]; then
   cx_bin="${CODEX_CLI_BIN_DIR:-${HOME}/.local/bin}/codex"
   if ! grep -qF "$marker" "${HOME}/.profile" 2>/dev/null || ! grep -qF "$marker" "${HOME}/.bashrc" 2>/dev/null; then
     step "PATH の再反映" setup_path_and_node
+  fi
+  if [ -n "$selected_node_bin" ]; then
+    if [ ! -L "${local_bin}/node" ] \
+      || [ "$(readlink "${local_bin}/node" 2>/dev/null || true)" != "${selected_node_bin}/node" ] \
+      || { [ -x "${selected_node_bin}/pnpm" ] && ! grep -qF "$node_wrapper_marker" "${local_bin}/pnpm" 2>/dev/null; }; then
+      step "Node シムの再反映" install_node_shims "$selected_node_bin"
+    fi
   fi
   if [ ! -x "$ag_bin" ] || ! grep -qF '# agy-multi-project-wrapper' "$ag_bin" 2>/dev/null; then
     step "agy ラッパーの再反映" bash "${here}/agy/install.sh"
