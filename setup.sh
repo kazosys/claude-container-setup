@@ -30,6 +30,7 @@ local_bin="${CLAUDE_SETUP_BIN_DIR:-${HOME}/.local/bin}"
 install_copy="${HOME}/.local/share/claude-container-setup"
 config_dir="${CLAUDE_SETUP_CONFIG_DIR:-${HOME}/.config/claude-container-setup}"
 container_skills_dir="${CLAUDE_CONTAINER_SKILLS_DIR:-${HOME}/.claude/skills}"
+container_rules_dir="${CLAUDE_CONTAINER_RULES_DIR:-${HOME}/.claude/rules}"
 env_file="${config_dir}/env.sh"
 project_key_file="${config_dir}/project-key"
 marker="# claude-container-setup-path"
@@ -59,6 +60,9 @@ sync_toolkit() {
   fi
   if [ -d "${here}/skills" ]; then
     cp -R "${here}/skills" "$tmp_copy/" || { rm -rf "$tmp_copy"; return 1; }
+  fi
+  if [ -d "${here}/rules" ]; then
+    cp -R "${here}/rules" "$tmp_copy/" || { rm -rf "$tmp_copy"; return 1; }
   fi
   chmod 755 "$tmp_copy/setup.sh" \
     "$tmp_copy/agy/install.sh" "$tmp_copy/agy/agy.sh" "$tmp_copy/agy/test.sh" \
@@ -289,6 +293,14 @@ install_container_skills() {
 }
 step "コンテナ用スキル" install_container_skills
 
+install_container_rules() {
+  local src_rule="${here}/rules/pstack-models.md"
+  [ -f "$src_rule" ] || return 0
+  mkdir -p "$container_rules_dir" || return 1
+  cp "$src_rule" "${container_rules_dir}/pstack-models.md"
+}
+step "コンテナ用ルール" install_container_rules
+
 setup_repo_dir() {
   local repo_dir="$1" label="$2" hook="${1}/scripts/container/setup.sh"
   if [ -f "$hook" ] && [ ! "$hook" -ef "${BASH_SOURCE[0]}" ]; then
@@ -351,6 +363,9 @@ if [ "$run_project_hooks" -eq 1 ]; then
   fi
   if [ -f "${here}/skills/codex-container-login/SKILL.md" ] && [ ! -f "${container_skills_dir}/codex-container-login/SKILL.md" ]; then
     step "コンテナ用スキルの再反映" install_container_skills
+  fi
+  if [ -f "${here}/rules/pstack-models.md" ] && [ ! -f "${container_rules_dir}/pstack-models.md" ]; then
+    step "コンテナ用ルールの再反映" install_container_rules
   fi
 fi
 

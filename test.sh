@@ -23,9 +23,10 @@ check() {
 
 # スタブ用の共通ソースツリーを作る
 src="$work/src"
-mkdir -p "$src/agy" "$src/codex" "$src/skills/codex-container-login"
+mkdir -p "$src/agy" "$src/codex" "$src/skills/codex-container-login" "$src/rules"
 cp "$here/setup.sh" "$src/setup.sh"
 cp "$here/skills/codex-container-login/SKILL.md" "$src/skills/codex-container-login/SKILL.md"
+cp "$here/rules/pstack-models.md" "$src/rules/pstack-models.md"
 
 cat > "$src/agy/install.sh" << 'EOF'
 #!/usr/bin/env bash
@@ -182,6 +183,8 @@ check "Case 1 (.nvmrc なし): .bashrc に 1 行書かれる" "$(grep -c '# clau
 check "Case 1 (.nvmrc なし): .local/bin に node シムを作らない" "$([ ! -e "$home1/.local/bin/node" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): .local/bin/claude-container-setup を置く" "$([ -x "$home1/.local/bin/claude-container-setup" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): コンテナ用 codex-container-login スキルを置く" "$([ -f "$home1/.claude/skills/codex-container-login/SKILL.md" ] && echo ok || echo ng)" ok
+check "Case 1 (.nvmrc なし): コンテナ用 pstack-models.md ルールを置く" \
+  "$([ -f "$home1/.claude/rules/pstack-models.md" ] && grep -qxF 'feature, refactoring: opus xhigh' "$home1/.claude/rules/pstack-models.md" && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): 共通スクリプトがコピーされる" "$([ -x "$home1/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): agy/install.sh が実行される" "$(cat "$out1/agy.ran" 2>/dev/null || echo ng)" ran
 check "Case 1 (.nvmrc なし): codex/install.sh が実行される" "$(cat "$out1/codex.ran" 2>/dev/null || echo ng)" ran
