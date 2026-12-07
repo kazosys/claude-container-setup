@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude Projects の各スレッドのコンテナに共通ツール(agy / Codex CLI と自動ログインラッパー)を入れる。
 # カレントディレクトリまたは直下サブディレクトリに .nvmrc があれば、そのメジャーの Node と Corepack も有効にする。
-# --with-project を渡すと、リポジトリ固有の scripts/container/setup.sh も続けて実行し、ラッパーと PATH を保護する。
+# --with-project を渡すと、各リポジトリの scripts/container/setup.sh または標準の依存導入・Playwright Chromium 導入を続けて実行し、ラッパーと PATH を保護する。
 set -uo pipefail
 
 run_project_hooks=0
@@ -63,6 +63,21 @@ sync_toolkit() {
   mv "$tmp_copy" "$install_copy"
 }
 step "共通スクリプトの配置" sync_toolkit
+
+install_cli_entrypoint() {
+  local tmp
+  mkdir -p "$local_bin" || return 1
+  tmp="$(mktemp "${local_bin}/claude-container-setup.XXXXXX")" || return 1
+  if ! {
+    printf '#!/usr/bin/env bash\n'
+    printf 'exec bash "${HOME}/.local/share/claude-container-setup/setup.sh" --with-project "$@"\n'
+  } > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  chmod 755 "$tmp" && mv -f "$tmp" "${local_bin}/claude-container-setup" || { rm -f "$tmp"; return 1; }
+}
+step "CLI エントリポイント" install_cli_entrypoint
 
 normalize_key() {
   printf '%s' "$1" \
@@ -261,27 +276,46 @@ fi
 step "agy" bash "${here}/agy/install.sh"
 step "Codex" bash "${here}/codex/install.sh"
 
+setup_repo_dir() {
+  local repo_dir="$1" label="$2" hook="${1}/scripts/container/setup.sh"
+  if [ -f "$hook" ] && [ ! "$hook" -ef "${BASH_SOURCE[0]}" ]; then
+    step "プロジェクト固有${label}" bash "$hook"
+    return
+  fi
+
+  if [ -f "${repo_dir}/pnpm-lock.yaml" ]; then
+    if ! command -v pnpm > /dev/null 2>&1 && command -v corepack > /dev/null 2>&1; then
+      COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack enable 2>/dev/null || true
+    fi
+    step "依存${label}" bash -c 'cd "$1" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile' _ "$repo_dir"
+  elif [ -f "${repo_dir}/package-lock.json" ]; then
+    step "依存${label}" bash -c 'cd "$1" && npm ci' _ "$repo_dir"
+  elif [ -f "${repo_dir}/yarn.lock" ]; then
+    step "依存${label}" bash -c 'cd "$1" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn install --immutable || COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn install --frozen-lockfile' _ "$repo_dir"
+  fi
+
+  if [ -x "${repo_dir}/node_modules/.bin/playwright" ]; then
+    if [ -f "${repo_dir}/pnpm-lock.yaml" ]; then
+      step "Playwright の Chromium${label}" bash -c 'cd "$1" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm exec playwright install chromium' _ "$repo_dir"
+    else
+      step "Playwright の Chromium${label}" bash -c 'cd "$1" && ./node_modules/.bin/playwright install chromium' _ "$repo_dir"
+    fi
+  fi
+}
+
 if [ "$run_project_hooks" -eq 1 ]; then
-  hooks=()
-  if [ -f "${project_dir}/scripts/container/setup.sh" ] && [ ! "${project_dir}/scripts/container/setup.sh" -ef "${BASH_SOURCE[0]}" ]; then
-    hooks+=("${project_dir}/scripts/container/setup.sh")
+  if [ -f "${project_dir}/package.json" ] \
+    || { [ -f "${project_dir}/scripts/container/setup.sh" ] && [ ! "${project_dir}/scripts/container/setup.sh" -ef "${BASH_SOURCE[0]}" ]; } \
+    || [ -e "${project_dir}/.git" ]; then
+    setup_repo_dir "$project_dir" ""
   else
-    for hook in "${project_dir}"/*/scripts/container/setup.sh; do
-      if [ -f "$hook" ] && [ ! "$hook" -ef "${BASH_SOURCE[0]}" ]; then
-        hooks+=("$hook")
+    for sub in "${project_dir}"/*; do
+      [ -d "$sub" ] || continue
+      if [ -e "${sub}/.git" ] || [ -f "${sub}/package.json" ] || [ -f "${sub}/scripts/container/setup.sh" ]; then
+        setup_repo_dir "$sub" " ($(basename "$sub"))"
       fi
     done
   fi
-
-  for hook in "${hooks[@]}"; do
-    hook_rel="${hook#"${project_dir}/"}"
-    if [ "$hook_rel" = "scripts/container/setup.sh" ]; then
-      step "プロジェクト固有" bash "$hook"
-    else
-      hook_name="${hook_rel%/scripts/container/setup.sh}"
-      step "プロジェクト固有 (${hook_name})" bash "$hook"
-    fi
-  done
 
   ag_bin="${AGY_CLI_BIN_DIR:-${HOME}/.local/bin}/agy"
   cx_bin="${CODEX_CLI_BIN_DIR:-${HOME}/.local/bin}/codex"

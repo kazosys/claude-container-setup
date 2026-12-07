@@ -112,7 +112,39 @@ if [ "\${1:-}" = "enable" ]; then
   if [ -n "\${COREPACK_LOG:-}" ]; then echo "node${ver}" >> "\$COREPACK_LOG"; fi
   cat > "$opt_root/node${ver}/bin/pnpm" << 'PNPM'
 #!/usr/bin/env bash
-echo "pnpm-on-\$(node -v)-prompt=\${COREPACK_ENABLE_DOWNLOAD_PROMPT:-unset}"
+set -euo pipefail
+case "\${1:-}" in
+  -v)
+    echo "pnpm-on-\$(node -v)-prompt=\${COREPACK_ENABLE_DOWNLOAD_PROMPT:-unset}"
+    ;;
+  install)
+    if [ "\${2:-}" = "--frozen-lockfile" ] && [ -n "\${STUB_OUT:-}" ]; then
+      echo "install:\$(pwd -P):\$(node -v):\${COREPACK_ENABLE_DOWNLOAD_PROMPT:-unset}" >> "\$STUB_OUT/pnpm.log"
+      if [ "\${MAKE_PLAYWRIGHT:-}" = "1" ] || [ -f ".make-playwright" ]; then
+        mkdir -p node_modules/.bin
+        cat > node_modules/.bin/playwright << 'PW'
+#!/usr/bin/env bash
+if [ -n "\${STUB_OUT:-}" ]; then
+  echo "playwright:\$(pwd -P):\$*" >> "\$STUB_OUT/playwright.log"
+fi
+PW
+        chmod 755 node_modules/.bin/playwright
+      fi
+    fi
+    ;;
+  exec)
+    shift
+    cmd="\${1:-}"
+    shift || true
+    if [ -x "./node_modules/.bin/\$cmd" ]; then
+      exec "./node_modules/.bin/\$cmd" "\$@"
+    fi
+    exit 127
+    ;;
+  *)
+    exit 2
+    ;;
+esac
 PNPM
   chmod 755 "$opt_root/node${ver}/bin/pnpm"
 fi
@@ -138,6 +170,7 @@ check "Case 1 (.nvmrc なし): env.sh に PATH が書かれる" "$(cat "$home1/.
 check "Case 1 (.nvmrc なし): .profile に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home1/.profile")" 1
 check "Case 1 (.nvmrc なし): .bashrc に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home1/.bashrc")" 1
 check "Case 1 (.nvmrc なし): .local/bin に node シムを作らない" "$([ ! -e "$home1/.local/bin/node" ] && echo ok || echo ng)" ok
+check "Case 1 (.nvmrc なし): .local/bin/claude-container-setup を置く" "$([ -x "$home1/.local/bin/claude-container-setup" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): 共通スクリプトがコピーされる" "$([ -x "$home1/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): agy/install.sh が実行される" "$(cat "$out1/agy.ran" 2>/dev/null || echo ng)" ran
 check "Case 1 (.nvmrc なし): codex/install.sh が実行される" "$(cat "$out1/codex.ran" 2>/dev/null || echo ng)" ran
@@ -207,7 +240,7 @@ check "Case 4 (コピー先から再実行): コピー先が消えない" "$([ -
 check "Case 4 (コピー先から再実行): .profile のマーカー行が増えない" "$(grep -c '# claude-container-setup-path' "$home2/.profile")" 1
 check "Case 4 (コピー先から再実行): .bashrc のマーカー行が増えない" "$(grep -c '# claude-container-setup-path' "$home2/.bashrc")" 1
 
-# Case 5: 親ディレクトリからの --with-project (order-rail/.nvmrc + order-rail/.git + 旧フックの上書きを自己修復)
+# Case 5: 親ディレクトリからの --with-project (scripts/container/setup.sh が優先され、旧フックの上書きを自己修復)
 home5="$work/home5"
 proj5="$work/proj5"
 out5="$work/out5"
@@ -215,6 +248,8 @@ mkdir -p "$home5" "$proj5/order-rail/scripts/container" "$out5"
 git init -q "$proj5/order-rail"
 git -C "$proj5/order-rail" remote add origin "https://github.com/kazosys/order-rail.git"
 printf '24\n' > "$proj5/order-rail/.nvmrc"
+printf '{}\n' > "$proj5/order-rail/package.json"
+printf 'lockfileVersion: 9.0\n' > "$proj5/order-rail/pnpm-lock.yaml"
 cat > "$proj5/order-rail/scripts/container/setup.sh" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -236,11 +271,38 @@ check "Case 5 (親ディレクトリ + --with-project): 終了コード 0" "$sta
 check "Case 5 (親ディレクトリ + --with-project): order-rail/.nvmrc の node24 を env.sh に書く" "$(cat "$home5/.config/claude-container-setup/env.sh")" "$expected_line5"
 check "Case 5 (親ディレクトリ + --with-project): ORDER_RAIL を project-key に保存する" "$(cat "$home5/.config/claude-container-setup/project-key")" ORDER_RAIL
 check "Case 5 (親ディレクトリ + --with-project): 子フックが node24 の PATH で動く" "$(cat "$out5/hook.node" 2>/dev/null || echo ng)" v24.0.0
+check "Case 5 (親ディレクトリ + --with-project): 独自フックがある時は自動 pnpm install を二重実行しない" "$([ ! -e "$out5/pnpm.log" ] && echo ok || echo ng)" ok
 check "Case 5 (親ディレクトリ + --with-project): 上書きされた .profile を修復する" "$(grep -c '# claude-container-setup-path' "$home5/.profile")" 1
 check "Case 5 (親ディレクトリ + --with-project): 上書きされた codex ラッパーを修復する" "$(grep -c '# codex-multi-project-wrapper' "$home5/.local/bin/codex")" 1
 check "Case 5 (親ディレクトリ + --with-project): 消された node シムと pnpm ラッパーを修復する" \
   "$(env -i PATH="$home5/.local/bin:$opt_root/node22/bin:/usr/bin:/bin" HOME="$home5" node -v),$(env -i PATH="$home5/.local/bin:$opt_root/node22/bin:/usr/bin:/bin" HOME="$home5" pnpm -v)" \
   "v24.0.0,pnpm-on-v24.0.0-prompt=0"
+
+# Case 6: scripts/container/setup.sh が無いリポジトリで自動 pnpm install + Playwright Chromium 導入
+home6="$work/home6"
+proj6="$work/proj6"
+out6="$work/out6"
+mkdir -p "$home6" "$proj6/order-rail" "$out6"
+git init -q "$proj6/order-rail"
+git -C "$proj6/order-rail" remote add origin "https://github.com/kazosys/order-rail.git"
+printf '24\n' > "$proj6/order-rail/.nvmrc"
+printf '{}\n' > "$proj6/order-rail/package.json"
+printf 'lockfileVersion: 9.0\n' > "$proj6/order-rail/pnpm-lock.yaml"
+touch "$proj6/order-rail/.make-playwright"
+real_proj6_repo="$(cd "$proj6/order-rail" && pwd -P)"
+status6=0
+(
+  cd "$proj6"
+  env -i PATH="/usr/bin:/bin" HOME="$home6" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out6" \
+    bash "$src/setup.sh" --with-project > /dev/null 2> "$out6/stderr"
+) || status6=$?
+check "Case 6 (設定レスリポジトリ): 終了コード 0" "$status6" 0
+check "Case 6 (設定レスリポジトリ): order-rail で pnpm install --frozen-lockfile が走る" \
+  "$(cat "$out6/pnpm.log" 2>/dev/null || echo ng)" "install:${real_proj6_repo}:v24.0.0:0"
+check "Case 6 (設定レスリポジトリ): playwright install chromium が自動実行される" \
+  "$(cat "$out6/playwright.log" 2>/dev/null || echo ng)" "playwright:${real_proj6_repo}:install chromium"
+check "Case 6 (設定レスリポジトリ): .local/bin/claude-container-setup が実行可能" \
+  "$([ -x "$home6/.local/bin/claude-container-setup" ] && echo ok || echo ng)" ok
 
 if [ "$failures" -gt 0 ]; then
   echo "${failures} 件が失敗しました" >&2
