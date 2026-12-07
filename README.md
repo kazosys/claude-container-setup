@@ -18,7 +18,7 @@ Claude Projects の各スレッドが使うコンテナに `agy` CLI と `codex`
 
 ### 1. Setup Script（`Default` 環境に 1 回だけ設定）
 
-`Default` 環境の **セットアップスクリプト** に以下を設定します（`v1.0.3` の部分はリリースしたタグに合わせてください）。
+`Default` 環境の **セットアップスクリプト** に以下を設定します（`refs/heads/main` を使うと、リポジトリ更新時の URL 書き換えが不要になります）。
 
 ```bash
 set -uo pipefail
@@ -26,13 +26,14 @@ unset AGY_OAUTH_TOKEN GEMINI_API_KEY OPENAI_API_KEY CODEX_PROJECT_KEY
 for _v in $(compgen -v CODEX_AUTH_JSON || true); do case "$_v" in CODEX_AUTH_JSON|CODEX_AUTH_JSON_*) unset -v "$_v" ;; esac; done
 
 tmp="$(mktemp -d)"
-if curl -fsSL https://codeload.github.com/kazosys/claude-container-setup/tar.gz/refs/tags/v1.0.3 \
+if curl -fsSL https://codeload.github.com/kazosys/claude-container-setup/tar.gz/refs/heads/main \
   | tar -xz -C "$tmp" --strip-components=1; then
   bash "$tmp/setup.sh" --with-project || true
 else
   echo "共通セットアップの取得に失敗しました(codeload.github.com の接続許可を確認してください)" >&2
 fi
 rm -rf "$tmp"
+# cache: 1
 ```
 
 ### 2. Network Access（`Default` 環境に 1 回だけ設定）
@@ -46,13 +47,27 @@ rm -rf "$tmp"
 
 ### 3. Environment Variables（`Default` 環境に集約）
 
-#### `AGY_OAUTH_TOKEN`（全プロジェクト共通で 1 つ）
+#### 1 コマンドで発行する（[`issue-seed.sh`](issue-seed.sh) / グローバルスキル [`claude-container-seed`](skills/claude-container-seed/SKILL.md)）
 
-Google OAuth の `refresh_token` はリフレッシュしても入れ替わらないため、`AGY_OAUTH_TOKEN` 1 つを全プロジェクトで共有できます。Mac で `agy` にログインしたあと、以下でクリップボードにコピーして貼ります。
+Mac で以下を 1 回実行してグローバルスキルを入れておくと、どのワークスペースからでも AI（Antigravity / Claude Code）に「`EstiRail 用の Codex の種を発行して`」と頼むだけでブラウザログインからクリップボードへのコピーまで行えます。
 
 ```sh
-base64 < ~/.gemini/antigravity-cli/antigravity-oauth-token | tr -d '\n' | pbcopy
+bash install-skill.sh
 ```
+
+端末から直接 1 コマンドで発行する場合は以下を実行します。
+
+```sh
+# Codex 用（引数に応じて CODEX_AUTH_JSON_ESTI_RAIL 等をクリップボードへコピー）
+bash issue-seed.sh codex esti-rail
+
+# agy 用（全プロジェクト共通の AGY_OAUTH_TOKEN をクリップボードへコピー）
+bash issue-seed.sh agy
+```
+
+#### `AGY_OAUTH_TOKEN`（全プロジェクト共通で 1 つ）
+
+Google OAuth の `refresh_token` はリフレッシュしても入れ替わらないため、`AGY_OAUTH_TOKEN` 1 つを全プロジェクトで共有できます。Mac で `agy` にログインしたあと、`bash issue-seed.sh agy` でクリップボードにコピーして貼ります。
 
 #### `CODEX_AUTH_JSON_<PROJECT_KEY>`（プロジェクトごとに変数を分ける）
 
@@ -65,15 +80,7 @@ ChatGPT ログインの `refresh_token` は使うたびにローテーション�
 | `kazosys/shift-rail` | `CODEX_AUTH_JSON_SHIFT_RAIL` |
 
 > **重要（無印の `CODEX_AUTH_JSON` は残さない）**:
-> 既に OrderRail で無印の `CODEX_AUTH_JSON` を設定済みの場合は、**同じ値のまま変数名だけを `CODEX_AUTH_JSON_ORDER_RAIL` に変更** してください（再ログイン不要）。他のプロジェクトを追加するときは、プロジェクトごとに一時 `CODEX_HOME` で独立したセッションを発行して追加します。無印の `CODEX_AUTH_JSON` を残すと混線の原因になるため削除してください。
-
-```sh
-export CODEX_HOME="$(mktemp -d)"
-printf 'cli_auth_credentials_store = "file"\n' > "$CODEX_HOME/config.toml"
-npx -y @openai/codex@0.174.0 login
-base64 < "$CODEX_HOME/auth.json" | tr -d '\n' | pbcopy
-rm -rf "$CODEX_HOME"; unset CODEX_HOME
-```
+> 既に OrderRail で無印の `CODEX_AUTH_JSON` を設定済みの場合は、**同じ値のまま変数名だけを `CODEX_AUTH_JSON_ORDER_RAIL` に変更** してください（再ログイン不要）。他のプロジェクトを追加するときは、`bash issue-seed.sh codex <repo>`（または AI へ依頼）でプロジェクトごとに独立したセッションを発行して追加します。無印の `CODEX_AUTH_JSON` を残すと混線の原因になるため削除してください。
 
 - **GitHub リポジトリを紐づけていないプロジェクトで Codex を使う場合**:
   スレッド内で 1 回 `codex login` を実行するか、そのプロジェクトの共有フォルダ `/mnt/project-files/.codex-auth/project-key` にキー名（例: `KAZO_SYSTEM`）を置いたうえで `Default` 環境に `CODEX_AUTH_JSON_KAZO_SYSTEM` を追加してください。
@@ -86,4 +93,4 @@ rm -rf "$CODEX_HOME"; unset CODEX_HOME
   ```sh
   bash test.sh
   ```
-- Claude の環境は約 7 日間コンテナのスナップショットをキャッシュします。このリポジトリを更新したあと新しいスレッドにすぐ反映したい場合は、新しいタグ（例: `v1.0.4`）を切って Setup Script 内の URL を書き換えてください。
+- Claude の環境は約 7 日間コンテナのスナップショットをキャッシュします。`git push` した内容を直後の新しいスレッドへ即座に反映したいときは、Setup Script 末尾の `# cache: 1` の数字を書き換えて保存してください。
