@@ -3,7 +3,13 @@
 # setup.sh から流す。入っている版が同じなら入れ直さない。
 set -euo pipefail
 # ログインの種(Codex と agy の)は npm に渡さない(Codex の種は最初の codex の実行でラッパーが読む)
-unset CODEX_AUTH_JSON AGY_OAUTH_TOKEN
+unset AGY_OAUTH_TOKEN GEMINI_API_KEY OPENAI_API_KEY CODEX_PROJECT_KEY
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*) unset -v "$_v" ;;
+  esac
+done
+unset -v _v
 
 VERSION="${CODEX_CLI_VERSION:-0.174.0}"
 PREFIX="${CODEX_CLI_PREFIX:-${HOME}/.local/share/codex-cli}"

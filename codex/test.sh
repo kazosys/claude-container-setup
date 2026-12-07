@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # codex/codex.sh(ログインを引き継ぐラッパー)のテスト。偽の auth.json と偽の codex で、手元・共有フォルダ・
-# 環境変数 CODEX_AUTH_JSON の突き合わせを確かめる。本物の codex もネットワークも使わない。
+# 環境変数 CODEX_AUTH_JSON / CODEX_AUTH_JSON_<PROJECT_KEY> の突き合わせを確かめる。本物の codex もネットワークも使わない。
 #
 #   bash codex/test.sh
 set -euo pipefail
@@ -9,10 +9,26 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
-# 偽の codex: 環境に CODEX_AUTH_JSON か AGY_OAUTH_TOKEN が見えたら記録し、LC_ALL を記録し、FAKE_REFRESH があれば token を更新し、FAKE_LOGOUT があれば手元を消す
+# テストの外の値を使わない
+unset AGY_OAUTH_TOKEN CODEX_PROJECT_KEY
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*) unset -v "$_v" ;;
+  esac
+done
+unset -v _v
+
+# 偽の codex: 環境に CODEX_AUTH_JSON*・AGY_OAUTH_TOKEN・CODEX_PROJECT_KEY・内部変数が見えたら記録し、LC_ALL を記録し、FAKE_REFRESH があれば token を更新し、FAKE_LOGOUT があれば手元を消す
 cat > "$work/fake-codex" << 'EOF'
 #!/usr/bin/env bash
-if [ -n "${CODEX_AUTH_JSON:-}${AGY_OAUTH_TOKEN:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*)
+      if [ -n "${!_v:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
+      ;;
+  esac
+done
+if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_PROJECT_KEY:-}${seed_val:-}${seed_var:-}${project_key:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
 echo "${LC_ALL-unset}" > "$FAKE_LEAK.lc_all"
 if [ -n "${FAKE_REFRESH:-}" ]; then
   jq --arg t "$FAKE_REFRESH" '.last_refresh = $t | .tokens.refresh_token = "rt-refreshed"' "$CODEX_HOME/auth.json" > "$CODEX_HOME/auth.tmp"
@@ -26,7 +42,7 @@ REAL_LINE="$(printf 'real=%q' "$work/fake-codex")" \
   awk '$0 == "real=\"@@CODEX_REAL_BIN@@\"" { print ENVIRON["REAL_LINE"]; next } { print }' "$here/codex.sh" > "$work/codex"
 chmod 755 "$work/codex"
 
-export CODEX_HOME="$work/home" CODEX_AUTH_STORE="$work/project/.codex-auth" FAKE_LEAK="$work/leak"
+export CODEX_HOME="$work/home" CODEX_AUTH_STORE="$work/project/.codex-auth" CLAUDE_SETUP_CONFIG_DIR="$work/config" FAKE_LEAK="$work/leak"
 local_auth="$CODEX_HOME/auth.json"
 store_auth="$CODEX_AUTH_STORE/auth.json"
 
@@ -40,12 +56,13 @@ rt() { jq -r '.tokens.refresh_token' "$1" 2> /dev/null || echo none; }
 mode() { stat -c %a "$1" 2> /dev/null || stat -f %Lp "$1"; }
 leftovers() { find "$CODEX_HOME" "$work/project" -name '*.??????' 2> /dev/null | wc -l | tr -d '[:space:]'; }
 case_no=0
-# 前のケースが一時ファイルを残していないかを確かめてから、手元と共有フォルダを空にする
+# 前のケースが一時ファイルを残していないかを確かめてから、手元・共有フォルダ・設定を空にする
 fresh() {
   if [ "$case_no" -gt 0 ]; then check "ケース ${case_no} で一時ファイルを残さない" "$(leftovers)" 0; fi
   case_no=$((case_no + 1))
-  rm -rf -- "$CODEX_HOME" "$work/project" "$FAKE_LEAK" "$FAKE_LEAK.lc_all"
-  mkdir -p "$work/project"
+  rm -rf -- "$CODEX_HOME" "$work/project" "$CLAUDE_SETUP_CONFIG_DIR" "$work/cwd" "$FAKE_LEAK" "$FAKE_LEAK.lc_all"
+  mkdir -p "$work/project" "$work/cwd"
+  cd "$work/cwd"
 }
 run() { "$work/codex" exec test > /dev/null 2> "$work/stderr" || true; }
 
@@ -116,6 +133,66 @@ check "codex logout の後に手元へ戻さない" "$([ -e "$local_auth" ] && e
 fresh
 CODEX_AUTH_STORE="$work/missing/.codex-auth" CODEX_AUTH_JSON="$(seed 2026-12-01T00:00:00Z rt-seed)" run
 check "共有フォルダの無い所では手元だけ" "$(rt "$local_auth"),$([ -e "$work/missing" ] && echo made || echo none)" rt-seed,none
+
+# パターン B: git リポジトリ内・親ディレクトリ・project-key ファイル・プロジェクト間分離・xtrace
+fresh
+git init -q "$work/cwd/repo"
+git -C "$work/cwd/repo" remote add origin "https://github.com/kazosys/order-rail.git"
+cd "$work/cwd/repo"
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  CODEX_AUTH_JSON_ESTI_RAIL="$(seed 2026-12-03T00:00:00Z rt-esti-rail)" \
+  run
+check "パターン B (git リポジトリ内): ORDER_RAIL の種を選ぶ" "$(rt "$local_auth")" rt-order-rail
+check "パターン B (git リポジトリ内): 本物の codex に種やプロジェクトキーを渡さない" "$([ -e "$FAKE_LEAK" ] && echo leaked || echo clean)" clean
+
+fresh
+git init -q "$work/cwd/esti-rail"
+git -C "$work/cwd/esti-rail" remote add origin "git@github.com:kazosys/esti-rail.git"
+cd "$work/cwd"
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  CODEX_AUTH_JSON_ESTI_RAIL="$(seed 2026-12-03T00:00:00Z rt-esti-rail)" \
+  run
+check "パターン B (親ディレクトリで単一子リポジトリ): ESTI_RAIL の種を選ぶ" "$(rt "$local_auth")" rt-esti-rail
+
+fresh
+mkdir -p "$CLAUDE_SETUP_CONFIG_DIR"
+printf 'shift-rail\n' > "$CLAUDE_SETUP_CONFIG_DIR/project-key"
+CODEX_AUTH_JSON_SHIFT_RAIL="$(seed 2026-12-02T00:00:00Z rt-shift-rail)" run
+check "パターン B (config project-key): SHIFT_RAIL の種を選ぶ" "$(rt "$local_auth")" rt-shift-rail
+
+fresh
+git init -q "$work/cwd/repo"
+git -C "$work/cwd/repo" remote add origin "https://github.com/kazosys/order-rail.git"
+cd "$work/cwd/repo"
+mkdir -p "$CODEX_AUTH_STORE"
+printf 'kazo-system\n' > "$CODEX_AUTH_STORE/project-key"
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  CODEX_AUTH_JSON_KAZO_SYSTEM="$(seed 2026-12-03T00:00:00Z rt-kazo)" \
+  run
+check "パターン B (共有 project-key がリポジトリより優先): KAZO_SYSTEM の種を選ぶ" "$(rt "$local_auth")" rt-kazo
+
+fresh
+git init -q "$work/cwd/stock-rail"
+git -C "$work/cwd/stock-rail" remote add origin "https://github.com/kazosys/stock-rail.git"
+cd "$work/cwd/stock-rail"
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  CODEX_AUTH_JSON="$(seed 2026-12-03T00:00:00Z rt-plain)" \
+  "$work/codex" --version > /dev/null 2> "$work/stderr" || true
+check "パターン B (分離): --version では未設定の案内を出さない" "$(grep -c CODEX_AUTH_JSON_STOCK_RAIL "$work/stderr" || true)" 0
+CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-order-rail)" \
+  CODEX_AUTH_JSON="$(seed 2026-12-03T00:00:00Z rt-plain)" \
+  run
+check "パターン B (分離): 他プロジェクトや無印の種を書かない" "$(rt "$local_auth")" none
+check "パターン B (分離): 足りない変数名を案内する" "$(grep -c CODEX_AUTH_JSON_STOCK_RAIL "$work/stderr" || true)" 1
+
+fresh
+git init -q "$work/cwd/repo"
+git -C "$work/cwd/repo" remote add origin "https://github.com/kazosys/order-rail.git"
+cd "$work/cwd/repo"
+traced_seed="$(seed 2026-12-02T00:00:00Z rt-traced)"
+env SHELLOPTS=xtrace CODEX_AUTH_JSON_ORDER_RAIL="$traced_seed" "$work/codex" exec test > /dev/null 2> "$work/stderr" || true
+check "パターン B (xtrace): トレースが有効でも種をログに出さない" "$(grep -c "${traced_seed:0:24}" "$work/stderr" || true)" 0
+check "パターン B (xtrace): トレースが有効でも書き戻す" "$(rt "$local_auth")" rt-traced
 
 check "ケース ${case_no} で一時ファイルを残さない" "$(leftovers)" 0
 

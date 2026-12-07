@@ -29,10 +29,25 @@ cp "$here/setup.sh" "$src/setup.sh"
 cat > "$src/agy/install.sh" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_AUTH_JSON:-}${GEMINI_API_KEY:-}${OPENAI_API_KEY:-}" ]; then
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*)
+      if [ -n "${!_v:-}" ]; then echo leaked > "$STUB_OUT/agy.leaked"; fi
+      ;;
+  esac
+done
+if [ -n "${AGY_OAUTH_TOKEN:-}${GEMINI_API_KEY:-}${OPENAI_API_KEY:-}${CODEX_PROJECT_KEY:-}" ]; then
   echo leaked > "$STUB_OUT/agy.leaked"
 fi
-echo "ran" > "$STUB_OUT/agy.ran"
+bin_dir="${AGY_CLI_BIN_DIR:-${HOME}/.local/bin}"
+mkdir -p "$bin_dir"
+cat > "$bin_dir/agy" << 'WRAP'
+#!/usr/bin/env bash
+# agy-multi-project-wrapper
+exit 0
+WRAP
+chmod 755 "$bin_dir/agy"
+echo "ran" >> "$STUB_OUT/agy.ran"
 EOF
 cat > "$src/agy/agy.sh" << 'EOF'
 #!/usr/bin/env bash
@@ -46,11 +61,26 @@ EOF
 cat > "$src/codex/install.sh" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_AUTH_JSON:-}${GEMINI_API_KEY:-}${OPENAI_API_KEY:-}" ]; then
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*)
+      if [ -n "${!_v:-}" ]; then echo leaked > "$STUB_OUT/codex.leaked"; fi
+      ;;
+  esac
+done
+if [ -n "${AGY_OAUTH_TOKEN:-}${GEMINI_API_KEY:-}${OPENAI_API_KEY:-}${CODEX_PROJECT_KEY:-}" ]; then
   echo leaked > "$STUB_OUT/codex.leaked"
 fi
 command -v npm > "$STUB_OUT/codex.npm"
-echo "ran" > "$STUB_OUT/codex.ran"
+bin_dir="${CODEX_CLI_BIN_DIR:-${HOME}/.local/bin}"
+mkdir -p "$bin_dir"
+cat > "$bin_dir/codex" << 'WRAP'
+#!/usr/bin/env bash
+# codex-multi-project-wrapper
+exit 0
+WRAP
+chmod 755 "$bin_dir/codex"
+echo "ran" >> "$STUB_OUT/codex.ran"
 EOF
 cat > "$src/codex/codex.sh" << 'EOF'
 #!/usr/bin/env bash
@@ -94,7 +124,8 @@ status1=0
 (
   cd "$proj1"
   env -i PATH="/usr/bin:/bin" HOME="$home1" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out1" \
-    AGY_OAUTH_TOKEN="sec1" CODEX_AUTH_JSON="sec2" GEMINI_API_KEY="sec3" OPENAI_API_KEY="sec4" \
+    AGY_OAUTH_TOKEN="sec1" CODEX_AUTH_JSON="sec2" CODEX_AUTH_JSON_ORDER_RAIL="sec2b" \
+    GEMINI_API_KEY="sec3" OPENAI_API_KEY="sec4" CODEX_PROJECT_KEY="ORDER_RAIL" \
     bash "$src/setup.sh" > /dev/null 2> "$out1/stderr"
 ) || status1=$?
 check "Case 1 (.nvmrc なし): 終了コード 0" "$status1" 0
@@ -161,6 +192,37 @@ check "Case 4 (コピー先から再実行): 終了コード 0" "$status4" 0
 check "Case 4 (コピー先から再実行): コピー先が消えない" "$([ -x "$home2/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
 check "Case 4 (コピー先から再実行): .profile のマーカー行が増えない" "$(grep -c '# claude-container-setup-path' "$home2/.profile")" 1
 check "Case 4 (コピー先から再実行): .bashrc のマーカー行が増えない" "$(grep -c '# claude-container-setup-path' "$home2/.bashrc")" 1
+
+# Case 5: 親ディレクトリからの --with-project (order-rail/.nvmrc + order-rail/.git + 旧フックの上書きを自己修復)
+home5="$work/home5"
+proj5="$work/proj5"
+out5="$work/out5"
+mkdir -p "$home5" "$proj5/order-rail/scripts/container" "$out5"
+git init -q "$proj5/order-rail"
+git -C "$proj5/order-rail" remote add origin "https://github.com/kazosys/order-rail.git"
+printf '24\n' > "$proj5/order-rail/.nvmrc"
+cat > "$proj5/order-rail/scripts/container/setup.sh" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+node -v > "$STUB_OUT/hook.node"
+echo 'export PATH="/opt/node24/bin:$HOME/.local/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 # orderrail-container-node' > "$HOME/.profile"
+printf '#!/usr/bin/env bash\n# old-single-project-codex-wrapper\nexit 0\n' > "$HOME/.local/bin/codex"
+chmod 755 "$HOME/.local/bin/codex"
+EOF
+chmod 755 "$proj5/order-rail/scripts/container/setup.sh"
+status5=0
+(
+  cd "$proj5"
+  env -i PATH="/usr/bin:/bin" HOME="$home5" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out5" \
+    bash "$src/setup.sh" --with-project > /dev/null 2> "$out5/stderr"
+) || status5=$?
+expected_line5="export PATH=\"${opt_root}/node24/bin:\$HOME/.local/bin:\$PATH\" COREPACK_ENABLE_DOWNLOAD_PROMPT=0"
+check "Case 5 (親ディレクトリ + --with-project): 終了コード 0" "$status5" 0
+check "Case 5 (親ディレクトリ + --with-project): order-rail/.nvmrc の node24 を env.sh に書く" "$(cat "$home5/.config/claude-container-setup/env.sh")" "$expected_line5"
+check "Case 5 (親ディレクトリ + --with-project): ORDER_RAIL を project-key に保存する" "$(cat "$home5/.config/claude-container-setup/project-key")" ORDER_RAIL
+check "Case 5 (親ディレクトリ + --with-project): 子フックが node24 の PATH で動く" "$(cat "$out5/hook.node" 2>/dev/null || echo ng)" v24.0.0
+check "Case 5 (親ディレクトリ + --with-project): 上書きされた .profile を修復する" "$(grep -c '# claude-container-setup-path' "$home5/.profile")" 1
+check "Case 5 (親ディレクトリ + --with-project): 上書きされた codex ラッパーを修復する" "$(grep -c '# codex-multi-project-wrapper' "$home5/.local/bin/codex")" 1
 
 if [ "$failures" -gt 0 ]; then
   echo "${failures} 件が失敗しました" >&2

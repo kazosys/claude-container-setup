@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # agy-login-wrapper: Antigravity CLI(agy)のラッパー。agy/install.sh が agy という名前で PATH に置く。
+# agy-multi-project-wrapper
 # 手元にログインの情報が無い・壊れているときは、環境変数 AGY_OAUTH_TOKEN(ログイン済みの agy の
 # ~/.gemini/antigravity-cli/antigravity-oauth-token を base64 にしたもの)から書き戻してから、本物の agy を起動する。
 # Google の refresh token は使っても入れ替わらないので、Codex のような共有フォルダへの書き戻しは要らない。値はログに出さない。
@@ -13,11 +14,16 @@ token_file="${HOME}/.gemini/antigravity-cli/antigravity-oauth-token"
 
 # 種は export しない変数に移し、この後のどのコマンドにも環境として渡さない。
 # 呼び出し元が同じ名前の変数を export していると、代入しても export が残るので先に消す
-unset -v seed decoded tmp restore_only
+unset -v seed decoded tmp restore_only _v
 seed="${AGY_OAUTH_TOKEN:-}"
-unset AGY_OAUTH_TOKEN CODEX_AUTH_JSON
 restore_only="${AGY_LOGIN_RESTORE_ONLY:-}"
-unset AGY_LOGIN_RESTORE_ONLY
+unset AGY_OAUTH_TOKEN AGY_LOGIN_RESTORE_ONLY CODEX_PROJECT_KEY
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*) unset -v "$_v" ;;
+  esac
+done
+unset -v _v
 
 # ログインの情報として読めるか(JSON のオブジェクトがちょうど 1 つで、refresh token がある)
 valid_token() {

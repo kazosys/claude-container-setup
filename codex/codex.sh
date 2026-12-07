@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
+# codex-multi-project-wrapper
 # Codex CLI のラッパー。codex/install.sh が codex という名前で PATH に置く。
 # 本物の codex を流す前と後に、ChatGPT ログインの auth.json を次の 3 か所で突き合わせ、
 # last_refresh がいちばん新しいものを手元とプロジェクトの共有フォルダに置く。
 #
 #   手元     ${CODEX_HOME:-~/.codex}/auth.json
 #   共有     ${CODEX_AUTH_STORE:-/mnt/project-files/.codex-auth}/auth.json(プロジェクトのスレッドどうしで引き継ぐ)
-#   種       環境変数 CODEX_AUTH_JSON(ログイン済みの auth.json を base64 にしたもの。最初の 1 回と、ログインし直したとき)
+#   種       環境変数 CODEX_AUTH_JSON_<PROJECT_KEY> または CODEX_AUTH_JSON
+#            (ログイン済みの auth.json を base64 にしたもの。最初の 1 回と、ログインし直したとき)
 #
 # ChatGPT ログインの refresh token は使うたびに入れ替わる。Codex が更新した後の auth.json を共有に書き戻さないと、
 # 次のコンテナは使い終わった古い token で更新しようとして失敗する。値はログに出さない。
+{ set +x; } 2> /dev/null
 set -uo pipefail
 
 real="@@CODEX_REAL_BIN@@"
@@ -16,6 +19,115 @@ codex_home="${CODEX_HOME:-${HOME}/.codex}"
 local_auth="${codex_home}/auth.json"
 store_dir="${CODEX_AUTH_STORE:-/mnt/project-files/.codex-auth}"
 store_auth="${store_dir}/auth.json"
+config_dir="${CLAUDE_SETUP_CONFIG_DIR:-${HOME}/.config/claude-container-setup}"
+project_key_file="${config_dir}/project-key"
+
+normalize_key() {
+  printf '%s' "$1" \
+    | tr '[:lower:]' '[:upper:]' \
+    | sed -E 's/[^A-Z0-9]+/_/g; s/^_+//; s/_+$//'
+}
+
+repo_name_from_dir() {
+  local dir="$1" url="" top=""
+  url="$(git -C "$dir" config --get remote.origin.url 2>/dev/null || true)"
+  if [ -n "$url" ]; then
+    url="${url%/}"
+    url="${url%.git}"
+    url="${url##*/}"
+    url="${url##*:}"
+    if [ -n "$url" ]; then
+      printf '%s' "$url"
+      return 0
+    fi
+  fi
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "$top" ]; then
+    basename "$top"
+    return 0
+  fi
+  return 1
+}
+
+resolve_project_key() {
+  local raw="" d="" found="" count=0
+  if [ -n "${CODEX_PROJECT_KEY:-}" ]; then
+    normalize_key "$CODEX_PROJECT_KEY"
+    return 0
+  fi
+  if [ -f "${store_dir}/project-key" ]; then
+    raw="$(head -n 1 "${store_dir}/project-key" 2>/dev/null || true)"
+    raw="$(normalize_key "$raw")"
+    if [ -n "$raw" ]; then printf '%s' "$raw"; return 0; fi
+  fi
+  if raw="$(repo_name_from_dir "." 2>/dev/null)"; then
+    raw="$(normalize_key "$raw")"
+    if [ -n "$raw" ]; then printf '%s' "$raw"; return 0; fi
+  fi
+  for d in ./*/.git; do
+    [ -e "$d" ] || continue
+    count=$((count + 1))
+    found="${d%/.git}"
+  done
+  if [ "$count" -eq 1 ] && raw="$(repo_name_from_dir "$found" 2>/dev/null)"; then
+    raw="$(normalize_key "$raw")"
+    if [ -n "$raw" ]; then printf '%s' "$raw"; return 0; fi
+  fi
+  if [ -f "$project_key_file" ]; then
+    raw="$(head -n 1 "$project_key_file" 2>/dev/null || true)"
+    raw="$(normalize_key "$raw")"
+    if [ -n "$raw" ]; then printf '%s' "$raw"; return 0; fi
+  fi
+  return 0
+}
+
+# 種と関連変数は export しない変数に移し、本物の codex には渡さない
+unset -v seed_var seed_val has_scoped_seeds project_key missing_scoped_var is_meta_cmd _v
+has_scoped_seeds=""
+for _v in $(compgen -v CODEX_AUTH_JSON_ || true); do
+  if [ -n "${!_v:-}" ]; then
+    has_scoped_seeds=1
+    break
+  fi
+done
+
+project_key="$(resolve_project_key)"
+seed_var=""
+seed_val=""
+missing_scoped_var=""
+
+if [ -n "$project_key" ]; then
+  _v="CODEX_AUTH_JSON_${project_key}"
+  if [ -n "${!_v:-}" ]; then
+    seed_var="$_v"
+    seed_val="${!_v}"
+  elif [ -n "$has_scoped_seeds" ]; then
+    missing_scoped_var="$_v"
+  elif [ -n "${CODEX_AUTH_JSON:-}" ]; then
+    seed_var="CODEX_AUTH_JSON"
+    seed_val="${CODEX_AUTH_JSON}"
+  fi
+else
+  if [ -n "$has_scoped_seeds" ]; then
+    missing_scoped_var="UNKNOWN_PROJECT"
+  elif [ -n "${CODEX_AUTH_JSON:-}" ]; then
+    seed_var="CODEX_AUTH_JSON"
+    seed_val="${CODEX_AUTH_JSON}"
+  fi
+fi
+
+is_meta_cmd=""
+case "${1:-}" in
+  --version | -V | --help | -h) is_meta_cmd=1 ;;
+esac
+
+unset AGY_OAUTH_TOKEN CODEX_PROJECT_KEY
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*) unset -v "$_v" ;;
+  esac
+done
+unset -v _v
 
 # ChatGPT ログインの auth.json なら、last_refresh を小数秒 9 桁にそろえて返す(文字列の大小で新旧を比べるため)。
 # refresh token が無い・last_refresh が UTC の RFC 3339 でない・JSON として読めないときは空を返す
@@ -82,13 +194,13 @@ sync_auth() {
     ensure_file_store || true
 
     seed_at=""
-    if [ "$phase" = before ] && [ -n "${CODEX_AUTH_JSON:-}" ]; then
+    if [ "$phase" = before ] && [ -n "${seed_val:-}" ]; then
       seed="$(mktemp "${codex_home}/seed.XXXXXX")" || exit 0
-      if printf '%s' "$CODEX_AUTH_JSON" | tr -d '[:space:]' | base64 -d > "$seed" 2> /dev/null; then
+      if printf '%s' "$seed_val" | tr -d '[:space:]' | base64 -d > "$seed" 2> /dev/null; then
         seed_at="$(refreshed_at "$seed")"
       fi
       if [ -z "$seed_at" ]; then
-        echo "codex: CODEX_AUTH_JSON を読めませんでした(ログイン済みの auth.json を base64 にした値ではありません)。README の手順で値を作り直して貼ってください。" >&2
+        echo "codex: ${seed_var} を読めませんでした(ログイン済みの auth.json を base64 にした値ではありません)。README の手順で値を作り直して貼ってください。" >&2
       fi
     fi
 
@@ -102,7 +214,16 @@ sync_auth() {
     best_at="$local_at"
     if [[ "$store_at" > "$best_at" ]]; then best="$store_auth"; best_at="$store_at"; fi
     if [[ "$seed_at" > "$best_at" ]]; then best="$seed"; best_at="$seed_at"; fi
-    [ -n "$best_at" ] || exit 0
+    if [ -z "$best_at" ]; then
+      if [ "$phase" = before ] && [ -z "$is_meta_cmd" ] && [ -n "$missing_scoped_var" ]; then
+        if [ "$missing_scoped_var" = "UNKNOWN_PROJECT" ]; then
+          echo "codex: プロジェクトを識別できませんでした(${store_dir}/project-key にキー名を置いて対応する CODEX_AUTH_JSON_<KEY> を設定するか、codex login を実行してください)。" >&2
+        else
+          echo "codex: このプロジェクト用の ${missing_scoped_var} が未設定です(環境変数に追加するか、codex login を実行してください)。" >&2
+        fi
+      fi
+      exit 0
+    fi
 
     if [ "$best" != "$local_auth" ]; then
       replace "$best" "$local_auth" \
@@ -118,10 +239,9 @@ sync_auth() {
 sync_auth before
 had_local=""
 if [ -s "$local_auth" ]; then had_local=1; fi
-# ログインの種(Codex と agy の)は本物の codex に渡さない。
 # Ctrl-C で本物の codex が終わっても、書き戻しまで流す(trap した signal は子では既定に戻る)
 trap ':' INT TERM
-env -u CODEX_AUTH_JSON -u AGY_OAUTH_TOKEN "$real" ${1+"$@"}
+"$real" ${1+"$@"}
 status=$?
 # codex logout などで手元のログインが消えたときは、共有フォルダから戻さない
 if [ -z "$had_local" ] || [ -s "$local_auth" ]; then sync_auth after; fi

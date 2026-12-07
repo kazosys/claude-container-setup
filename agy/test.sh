@@ -8,10 +8,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
-# 偽の agy: 環境に AGY_OAUTH_TOKEN・CODEX_AUTH_JSON・AGY_LOGIN_RESTORE_ONLY やラッパーの中の変数(seed・decoded)が見えたら記録し、受け取った引数の数を書く
+# 偽の agy: 環境に AGY_OAUTH_TOKEN・CODEX_AUTH_JSON*・CODEX_PROJECT_KEY・AGY_LOGIN_RESTORE_ONLY やラッパーの中の変数が見えたら記録し、引数の数を書く
 cat > "$work/fake-agy" << 'EOF'
 #!/usr/bin/env bash
-if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_AUTH_JSON:-}${AGY_LOGIN_RESTORE_ONLY:-}${seed:-}${decoded:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
+if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_AUTH_JSON:-}${CODEX_AUTH_JSON_ORDER_RAIL:-}${CODEX_PROJECT_KEY:-}${AGY_LOGIN_RESTORE_ONLY:-}${seed:-}${decoded:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
 echo "$#" > "$FAKE_LEAK.argc"
 exit 4
 EOF
@@ -22,7 +22,13 @@ chmod 755 "$work/agy"
 
 export HOME="$work/home" FAKE_LEAK="$work/leak"
 # テストの外の値を使わない
-unset AGY_OAUTH_TOKEN CODEX_AUTH_JSON AGY_LOGIN_RESTORE_ONLY
+unset AGY_OAUTH_TOKEN AGY_LOGIN_RESTORE_ONLY CODEX_PROJECT_KEY
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*) unset -v "$_v" ;;
+  esac
+done
+unset -v _v
 token_file="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
 
 failures=0
@@ -51,10 +57,10 @@ run() {
 }
 
 fresh
-AGY_OAUTH_TOKEN="$(seed rt-seed)" CODEX_AUTH_JSON=x run --version
+AGY_OAUTH_TOKEN="$(seed rt-seed)" CODEX_AUTH_JSON=x CODEX_AUTH_JSON_ORDER_RAIL=x CODEX_PROJECT_KEY=ORDER_RAIL run --version
 check "ログインが無ければ種から書き戻す" "$(rt)" rt-seed
 check "トークンは 600" "$(mode "$token_file")" 600
-check "本物の agy に AGY_OAUTH_TOKEN と CODEX_AUTH_JSON を渡さない" "$([ -e "$FAKE_LEAK" ] && echo leaked || echo clean)" clean
+check "本物の agy に AGY_OAUTH_TOKEN と CODEX_* を渡さない" "$([ -e "$FAKE_LEAK" ] && echo leaked || echo clean)" clean
 check "本物の agy の終了コードを返す" "$(cat "$work/status")" 4
 check "引数をそのまま渡す" "$(cat "$FAKE_LEAK.argc")" 1
 

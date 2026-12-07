@@ -3,7 +3,13 @@
 # setup.sh から流す。入っていれば入れ直さない(agy は自分で更新する)。
 set -euo pipefail
 # ログインの種(agy と Codex の)はインストーラに渡さない(agy の種は最初の agy の実行でラッパーが読む)
-unset AGY_OAUTH_TOKEN CODEX_AUTH_JSON GEMINI_API_KEY
+unset AGY_OAUTH_TOKEN GEMINI_API_KEY OPENAI_API_KEY CODEX_PROJECT_KEY
+for _v in $(compgen -v CODEX_AUTH_JSON || true); do
+  case "$_v" in
+    CODEX_AUTH_JSON | CODEX_AUTH_JSON_*) unset -v "$_v" ;;
+  esac
+done
+unset -v _v
 
 PREFIX="${AGY_CLI_PREFIX:-${HOME}/.local/share/agy-cli}"
 BIN_DIR="${AGY_CLI_BIN_DIR:-${HOME}/.local/bin}"
