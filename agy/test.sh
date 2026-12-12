@@ -12,6 +12,11 @@ trap 'rm -rf -- "$work"' EXIT
 cat > "$work/fake-agy" << 'EOF'
 #!/usr/bin/env bash
 if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_AUTH_JSON:-}${CODEX_AUTH_JSON_ORDER_RAIL:-}${CODEX_PROJECT_KEY:-}${AGY_LOGIN_RESTORE_ONLY:-}${seed:-}${decoded:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
+echo "$*" >> "$FAKE_LEAK.calls"
+if [ "${1:-}" = "update" ]; then
+  echo "fake updated"
+  exit "${FAKE_UPDATE_STATUS:-0}"
+fi
 echo "$#" > "$FAKE_LEAK.argc"
 exit 4
 EOF
@@ -21,8 +26,9 @@ REAL_LINE="$(printf 'real=%q' "$work/fake-agy")" \
 chmod 755 "$work/agy"
 
 export HOME="$work/home" FAKE_LEAK="$work/leak"
-# テストの外の値を使わない
-unset AGY_OAUTH_TOKEN AGY_LOGIN_RESTORE_ONLY CODEX_PROJECT_KEY
+# テストの外の値を使わない。最新版へのそろえ込みは、最後のケースでだけ確かめる
+unset AGY_OAUTH_TOKEN AGY_LOGIN_RESTORE_ONLY CODEX_PROJECT_KEY CLAUDE_SETUP_STATE_DIR
+export AGY_CLI_AUTO_UPDATE=0
 for _v in $(compgen -v CODEX_AUTH_JSON || true); do
   case "$_v" in
     CODEX_AUTH_JSON | CODEX_AUTH_JSON_*) unset -v "$_v" ;;
@@ -123,6 +129,48 @@ check "直接起動したときは書き戻せなくても本物の agy を起�
 fresh
 run
 check "種が無ければ何もしない" "$(exists)" none
+check "ケース ${case_no} で一時ファイルを残さない" "$(leftovers)" 0
+
+# 最新版へのそろえ込み: 偽の agy の update を呼んだ回数と、出力の行き先を確かめる
+export CLAUDE_SETUP_BOOT_ID_FILE="$work/boot_id"
+updates() { grep -c '^update' "$FAKE_LEAK.calls" 2> /dev/null || true; }
+run_u() {
+  local status=0
+  AGY_CLI_AUTO_UPDATE=1 "$work/agy" "$@" > "$work/stdout" 2> "$work/stderr" || status=$?
+  echo "$status" > "$work/status"
+}
+fresh
+rm -f "$FAKE_LEAK.calls"
+echo boot-1 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+AGY_OAUTH_TOKEN="$(seed rt-u)" CODEX_AUTH_JSON=x run_u -p hi
+check "起動して最初の実行で agy update を流す" "$(updates)" 1
+check "agy update の後で本物の agy を流す" "$(tail -n 1 "$FAKE_LEAK.calls"),$(cat "$work/status")" "-p hi,4"
+check "agy update の出力は標準出力に混ぜない" "$(grep -c 'fake updated' "$work/stdout" || true),$(grep -c 'fake updated' "$work/stderr" || true)" "0,1"
+check "agy update にも種を渡さない" "$([ -e "$FAKE_LEAK" ] && echo leaked || echo clean)" clean
+
+run_u -p hi
+check "同じコンテナでは 2 回目から更新しない" "$(updates)" 1
+
+echo boot-2 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+run_u -p hi
+check "別のコンテナでは更新し直す" "$(updates)" 2
+
+touch -d '2 days ago' "$HOME/.local/state/claude-container-setup/agy-update"
+run_u -p hi
+check "同じコンテナでも 24 時間たったら更新し直す" "$(updates)" 3
+
+echo boot-3 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+FAKE_UPDATE_STATUS=1 run_u -p hi
+check "更新できなくても本物の agy を流す" "$(tail -n 1 "$FAKE_LEAK.calls"),$(cat "$work/status")" "-p hi,4"
+check "更新できないときは案内を出す" "$(errors '更新できませんでした')" 1
+run_u -p hi
+check "更新できなかった次の実行で更新し直す" "$(updates)" 5
+
+echo boot-4 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+AGY_CLI_AUTO_UPDATE=0 "$work/agy" -p hi > /dev/null 2>&1 || true
+check "AGY_CLI_AUTO_UPDATE=0 なら更新しない" "$(updates)" 5
+AGY_CLI_AUTO_UPDATE=1 AGY_LOGIN_RESTORE_ONLY=1 AGY_OAUTH_TOKEN="$(seed rt-u)" "$work/agy" > /dev/null 2>&1 || true
+check "書き戻しだけのときは更新しない" "$(updates)" 5
 check "ケース ${case_no} で一時ファイルを残さない" "$(leftovers)" 0
 
 if [ "$failures" -gt 0 ]; then

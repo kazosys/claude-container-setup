@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Antigravity CLI(agy)を公式のインストーラで入れ、ログインを書き戻すラッパー(agy/agy.sh)を agy として PATH に置く。
-# setup.sh から流す。入っていれば入れ直さない(agy は自分で更新する)。
+# setup.sh から流す。入っていれば入れ直さず、最後に流すラッパーが agy update で最新版にそろえる(スナップショットから起動したコンテナでも、最初の実行で同じようにそろえる)。
 set -euo pipefail
 # ログインの種(agy と Codex の)はインストーラに渡さない(agy の種は最初の agy の実行でラッパーが読む)
 unset AGY_OAUTH_TOKEN GEMINI_API_KEY OPENAI_API_KEY CODEX_PROJECT_KEY

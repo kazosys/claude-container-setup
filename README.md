@@ -6,9 +6,9 @@ Claude Projects の各スレッドが使うコンテナに `agy` CLI と `codex`
 ## 含まれる機能
 
 - **`agy` CLI の導入と自動ログイン復元** ([`agy/install.sh`](agy/install.sh) / [`agy/agy.sh`](agy/agy.sh)):
-  公式インストーラで `~/.local/share/agy-cli/agy` を入れ、初回起動時に環境変数 `AGY_OAUTH_TOKEN`（`~/.gemini/antigravity-cli/antigravity-oauth-token` の base64）からログイン情報を復元するラッパーを `~/.local/bin/agy` に配置します。種は本体起動前に `unset` して渡しません。
+  公式インストーラで `~/.local/share/agy-cli/agy` を入れ、初回起動時に環境変数 `AGY_OAUTH_TOKEN`（`~/.gemini/antigravity-cli/antigravity-oauth-token` の base64）からログイン情報を復元するラッパーを `~/.local/bin/agy` に配置します。種は本体起動前に `unset` して渡しません。ラッパーはコンテナ起動後の最初の実行で `agy update` を流して最新版にそろえます（[最新版へのそろえ込み](#最新版へのそろえ込み)）。
 - **`codex` CLI の導入とプロジェクト別自動同期** ([`codex/install.sh`](codex/install.sh) / [`codex/codex.sh`](codex/codex.sh) / [`codex/device-login.sh`](codex/device-login.sh)):
-  `@openai/codex`（既定 `0.174.0`、`CODEX_CLI_VERSION` で変更可）を `~/.local/share/codex-cli` に入れ、起動前後で手元（`${CODEX_HOME:-~/.codex}/auth.json`）・共有フォルダ（`${CODEX_AUTH_STORE:-/mnt/project-files/.codex-auth}/auth.json`）・プロジェクト別種（`CODEX_AUTH_JSON_<PROJECT_KEY>`）の `last_refresh` を比較して最新のものを同期するラッパー `~/.local/bin/codex` と、クラウド内でデバイスコード認証を行う `~/.local/bin/codex-device-login` を配置します。
+  `@openai/codex` の最新版（`CODEX_CLI_VERSION` を置くとその版に固定）を `~/.local/share/codex-cli` に入れ、起動前後で手元（`${CODEX_HOME:-~/.codex}/auth.json`）・共有フォルダ（`${CODEX_AUTH_STORE:-/mnt/project-files/.codex-auth}/auth.json`）・プロジェクト別種（`CODEX_AUTH_JSON_<PROJECT_KEY>`）の `last_refresh` を比較して最新のものを同期するラッパー `~/.local/bin/codex` と、クラウド内でデバイスコード認証を行う `~/.local/bin/codex-device-login` を配置します。ラッパーはコンテナ起動後の最初の実行で npm の最新版と照らし、古ければ入れ替えてから動きます（[最新版へのそろえ込み](#最新版へのそろえ込み)）。
 - **`PATH`・Node.js・スキル/ルール・リポジトリ依存の自動導入** ([`setup.sh`](setup.sh)):
   `~/.local/bin` を `~/.profile`（ログインシェル）と `~/.bashrc` の先頭に足し、手で再実行するための `claude-container-setup` コマンド、コンテナ用スキル [`codex-container-login`](skills/codex-container-login/SKILL.md)、全プロジェクト共通の pstack モデル割り当てルール [`pstack-models.md`](rules/pstack-models.md)（`~/.claude/rules/pstack-models.md` に配置。リポジトリ側に `.claude/rules/pstack-models.md` がある場合はそちらが優先）を配置します。チェックアウト先に `.nvmrc` がある場合は `/opt/node<メジャー>/bin` と `corepack enable` を有効にし、非ログインシェル（Claude の Bash ツール）でも優先されるよう `~/.local/bin` にも `node` / `npm` / `npx` / `corepack` / `pnpm` 等のシムを配置します。`--with-project` を付けると、リポジトリに `scripts/container/setup.sh` がある場合はそれを実行し、無い場合はロックファイルに応じた依存インストール（`pnpm install --frozen-lockfile` / `npm ci` / `yarn install`）と、Playwright が入っていれば `playwright install chromium` まで自動実行します。
 
@@ -67,6 +67,15 @@ ChatGPT ログインの `refresh_token` は使うたびにローテーション�
 
 - **GitHub リポジトリを紐づけていないプロジェクトで Codex を使う場合**:
   同じくスレッド内で **「Codex にログインして」** を 1 回実行するだけで `/mnt/project-files/.codex-auth/auth.json` に保存・引き継ぎされます（`CODEX_AUTH_JSON_<KEY>` を使う場合のみ `/mnt/project-files/.codex-auth/project-key` にキー名を置きます）。
+
+## 最新版へのそろえ込み
+
+Claude の環境はセットアップ後のコンテナのスナップショットを約 7 日間使い回すため、セットアップ時に入れた版のままだと新しいスレッドでも古い CLI が動きます。そこで `codex` と `agy` のラッパーは、コンテナを起動して最初の実行で次を行います。
+
+- `codex`: `npm view @openai/codex@latest version` で最新版を確かめ、入っている版と違えば `npm install -g` で入れ替えてから本体を流します（数秒かかります）。環境変数 `CODEX_CLI_VERSION` があれば、最新版ではなくその版にそろえます。
+- `agy`: `agy update` を流してから本体を流します。更新の出力は標準エラーに出すので、`agy -p` の出力を読むスクリプトには混ざりません。
+
+確かめた印はコンテナの起動 ID（`/proc/sys/kernel/random/boot_id`）と一緒に `~/.local/state/claude-container-setup/` に残し、同じコンテナでは 24 時間に 1 回しか確かめません。確かめられない・入れられないときは案内を標準エラーに出し、入っている版のまま動きます。止めたいときは `CODEX_CLI_AUTO_UPDATE=0` / `AGY_CLI_AUTO_UPDATE=0` を置きます。
 
 ## テストとキャッシュの更新
 
