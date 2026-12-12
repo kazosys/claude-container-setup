@@ -9,8 +9,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
-# テストの外の値を使わない
-unset AGY_OAUTH_TOKEN CODEX_PROJECT_KEY
+# テストの外の値を使わない。最新版へのそろえ込みは、最後のケースでだけ偽の npm で確かめる
+unset AGY_OAUTH_TOKEN CODEX_PROJECT_KEY CODEX_CLI_VERSION
+export CODEX_CLI_AUTO_UPDATE=0
 for _v in $(compgen -v CODEX_AUTH_JSON || true); do
   case "$_v" in
     CODEX_AUTH_JSON | CODEX_AUTH_JSON_*) unset -v "$_v" ;;
@@ -30,6 +31,11 @@ for _v in $(compgen -v CODEX_AUTH_JSON || true); do
 done
 if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_PROJECT_KEY:-}${seed_val:-}${seed_var:-}${project_key:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
 echo "${LC_ALL-unset}" > "$FAKE_LEAK.lc_all"
+echo "$*" >> "$FAKE_LEAK.calls"
+if [ "${1:-}" = "--version" ] && [ -n "${FAKE_VERSION_FILE:-}" ]; then
+  echo "codex-cli $(cat "$FAKE_VERSION_FILE")"
+  exit 0
+fi
 if [ "${1:-}" = "login" ] && [ "${2:-}" = "--device-auth" ]; then
   echo "ran" >> "$FAKE_LEAK.device_runs"
   echo "Visit https://auth.openai.com/codex/device and enter code ABCD-1234"
@@ -250,6 +256,69 @@ FAKE_DEVICE_RT="rt-device-2" FAKE_DEVICE_TIME="2026-12-09T00:00:00Z" \
   "$work/codex-device-login" run --force > /dev/null 2> /dev/null
 check "codex-device-login run --force: 再ログインして共有フォルダを更新する" "$(wc -l < "$FAKE_LEAK.device_runs" | tr -d '[:space:]'),$(rt "$store_auth")" "2,rt-device-2"
 
+check "ケース ${case_no} で一時ファイルを残さない" "$(leftovers)" 0
+
+# 最新版へのそろえ込み: 偽の npm(view で FAKE_NPM_LATEST を返し、install で偽の codex の版を書き換える)で確かめる
+mkdir -p "$work/prefix/bin" "$work/npm-bin"
+cp "$work/fake-codex" "$work/prefix/bin/codex"
+REAL_LINE="$(printf 'real=%q' "$work/prefix/bin/codex")" \
+  awk '$0 == "real=\"@@CODEX_REAL_BIN@@\"" { print ENVIRON["REAL_LINE"]; next } { print }' "$here/codex.sh" > "$work/codex-u"
+chmod 755 "$work/codex-u"
+cat > "$work/npm-bin/npm" << 'NPM'
+#!/usr/bin/env bash
+if [ -n "${AGY_OAUTH_TOKEN:-}${CODEX_AUTH_JSON:-}${CODEX_AUTH_JSON_ORDER_RAIL:-}${CODEX_PROJECT_KEY:-}${seed_val:-}" ]; then echo leaked > "$FAKE_LEAK"; fi
+echo "$*" >> "$FAKE_NPM_LOG"
+case "$1" in
+  view) [ -n "${FAKE_NPM_LATEST:-}" ] || exit 1; echo "$FAKE_NPM_LATEST" ;;
+  install)
+    [ -z "${FAKE_NPM_INSTALL_FAIL:-}" ] || exit 1
+    for a in "$@"; do case "$a" in @openai/codex@*) echo "${a#@openai/codex@}" > "$FAKE_VERSION_FILE" ;; esac; done ;;
+esac
+NPM
+chmod 755 "$work/npm-bin/npm"
+export FAKE_VERSION_FILE="$work/prefix/version" FAKE_NPM_LOG="$work/npm.log" \
+  CLAUDE_SETUP_STATE_DIR="$work/state" CLAUDE_SETUP_BOOT_ID_FILE="$work/boot_id"
+installs() { grep -c '^install' "$FAKE_NPM_LOG" 2> /dev/null || true; }
+views() { grep -c '^view' "$FAKE_NPM_LOG" 2> /dev/null || true; }
+run_u() { PATH="$work/npm-bin:$PATH" CODEX_CLI_AUTO_UPDATE=1 "$work/codex-u" exec test > "$work/stdout" 2> "$work/stderr" || true; }
+fresh
+echo 0.174.0 > "$FAKE_VERSION_FILE"
+echo boot-1 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+
+FAKE_NPM_LATEST=0.177.3 CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-u)" AGY_OAUTH_TOKEN=x run_u
+check "起動して最初の実行で最新版に入れ替える" "$(cat "$FAKE_VERSION_FILE")" 0.177.3
+check "入れ替えは codex の本体と同じフォルダに入れる" "$(grep -c -- "--prefix $work/prefix " "$FAKE_NPM_LOG")" 1
+check "入れ替えたことを標準エラーに出す" "$(grep -c '0.177.3 に更新します(入っていた版: 0.174.0)$' "$work/stderr")" 1
+check "入れ替えの後で codex を流す" "$(tail -n 1 "$FAKE_LEAK.calls")" "exec test"
+check "npm にも codex にも種を渡さない" "$([ -e "$FAKE_LEAK" ] && echo leaked || echo clean)" clean
+
+FAKE_NPM_LATEST=0.177.4 run_u
+check "同じコンテナでは 2 回目から確かめない" "$(views),$(installs)" "1,1"
+
+echo boot-2 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+FAKE_NPM_LATEST=0.177.3 run_u
+check "別のコンテナでは確かめ直し、最新なら入れ直さない" "$(views),$(installs)" "2,1"
+
+touch -d '2 days ago' "$CLAUDE_SETUP_STATE_DIR/codex-update"
+FAKE_NPM_LATEST=0.177.3 run_u
+check "同じコンテナでも 24 時間たったら確かめ直す" "$(views)" 3
+
+echo boot-3 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+FAKE_NPM_LATEST='' run_u
+check "最新版を確かめられなくても codex を流す" "$(tail -n 1 "$FAKE_LEAK.calls"),$(cat "$FAKE_VERSION_FILE")" "exec test,0.177.3"
+check "最新版を確かめられないときは案内を出す" "$(grep -c '最新版を確かめられませんでした' "$work/stderr")" 1
+FAKE_NPM_LATEST=0.178.0 FAKE_NPM_INSTALL_FAIL=1 run_u
+check "確かめられなかった次の実行で確かめ直す" "$(views)" 5
+check "入れられなくても codex を流し、入っている版のまま続ける" "$(tail -n 1 "$FAKE_LEAK.calls"),$(cat "$FAKE_VERSION_FILE")" "exec test,0.177.3"
+check "入れられないときは案内を出す" "$(grep -c '入れられませんでした' "$work/stderr")" 1
+
+echo boot-4 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+CODEX_CLI_VERSION=0.176.0 FAKE_NPM_LATEST=0.178.0 run_u
+check "CODEX_CLI_VERSION があればその版にそろえ、最新版は見に行かない" "$(cat "$FAKE_VERSION_FILE"),$(views)" "0.176.0,5"
+
+echo boot-5 > "$CLAUDE_SETUP_BOOT_ID_FILE"
+PATH="$work/npm-bin:$PATH" FAKE_NPM_LATEST=0.178.0 CODEX_CLI_AUTO_UPDATE=0 "$work/codex-u" exec test > /dev/null 2>&1 || true
+check "CODEX_CLI_AUTO_UPDATE=0 なら確かめない" "$(views),$(cat "$FAKE_VERSION_FILE")" "5,0.176.0"
 check "ケース ${case_no} で一時ファイルを残さない" "$(leftovers)" 0
 
 if [ "$failures" -gt 0 ]; then

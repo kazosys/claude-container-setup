@@ -67,10 +67,37 @@ restore_token() {
   )
 }
 
+# コンテナを起動して最初の実行で、agy update で最新版にそろえる。
+# 環境のスナップショットは数日使い回され、agy が裏で行う自動更新は次の起動からしか効かないので、古い版のまま動くことがある。
+# 確かめたら起動の ID(boot_id)を印に残し、同じコンテナでは 24 時間ごとにしか確かめない。
+# 更新の出力は標準エラーに出す(agy -p の出力を読むスクリプトを乱さない)。確かめられないときは入っている版のまま続ける。
+# AGY_CLI_AUTO_UPDATE=0 で止める。
+update_cli() {
+  [ "${AGY_CLI_AUTO_UPDATE:-1}" != 0 ] || return 0
+  local state_dir="${CLAUDE_SETUP_STATE_DIR:-${HOME}/.local/state/claude-container-setup}"
+  local stamp="${state_dir}/agy-update" boot
+  boot="$(head -n 1 "${CLAUDE_SETUP_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2> /dev/null || true)"
+  boot="${boot:-unknown}"
+  checked() { [ "$(head -n 1 "$stamp" 2> /dev/null || true)" = "$boot" ] && [ -n "$(find "$stamp" -mmin -1440 2> /dev/null)" ]; }
+  checked && return 0
+  mkdir -p "$state_dir" 2> /dev/null || return 0
+  (
+    # 同時に流れた agy どうしで更新が重ならないようにする
+    if command -v flock > /dev/null; then flock -w 600 9 || exit 0; fi
+    checked && exit 0
+    if ! timeout 600 "$real" update < /dev/null >&2; then
+      echo "agy: 最新版に更新できませんでした。入っている版のまま続けます(ネットワークの設定で antigravity.google と配布元への接続が許されているか確かめてください)。" >&2
+      exit 0
+    fi
+    printf '%s\n' "$boot" > "$stamp"
+  ) 9> "${state_dir}/agy-update.lock"
+}
+
 if [ "$restore_only" = 1 ]; then
   restore_token
   exit
 fi
 restore_token
+update_cli
 
 exec "$real" ${1+"$@"}

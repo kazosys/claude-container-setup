@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Codex CLI を版を固定して入れ、ログインを引き継ぐラッパー(codex/codex.sh)を codex として PATH に置く。
-# setup.sh から流す。入っている版が同じなら入れ直さない。
+# Codex CLI の最新版(CODEX_CLI_VERSION があればその版)を入れ、ログインを引き継ぐラッパー(codex/codex.sh)を codex として PATH に置く。
+# setup.sh から流す。入っている版が同じなら入れ直さない。スナップショットから起動したコンテナでは、ラッパーが最初の実行で最新版にそろえる。
 set -euo pipefail
 # ログインの種(Codex と agy の)は npm に渡さない(Codex の種は最初の codex の実行でラッパーが読む)
 unset AGY_OAUTH_TOKEN GEMINI_API_KEY OPENAI_API_KEY CODEX_PROJECT_KEY
@@ -11,7 +11,7 @@ for _v in $(compgen -v CODEX_AUTH_JSON || true); do
 done
 unset -v _v
 
-VERSION="${CODEX_CLI_VERSION:-0.174.0}"
+VERSION="${CODEX_CLI_VERSION:-latest}"
 PREFIX="${CODEX_CLI_PREFIX:-${HOME}/.local/share/codex-cli}"
 BIN_DIR="${CODEX_CLI_BIN_DIR:-${HOME}/.local/bin}"
 
@@ -31,6 +31,21 @@ real="${PREFIX}/bin/codex"
 if ! command -v jq > /dev/null; then
   echo "jq が要ります。apt-get install -y jq などで入れてから流してください。" >&2
   exit 1
+fi
+
+if ! command -v npm > /dev/null; then
+  echo "npm が見つかりません。Node.js を入れてから流してください。" >&2
+  exit 1
+fi
+if [ "$VERSION" = latest ]; then
+  if ! VERSION="$(timeout 30 npm view @openai/codex@latest version 2> /dev/null | tail -n 1)" \
+    || [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
+    echo "Codex CLI の最新版を確かめられませんでした。npm のレジストリ(registry.npmjs.org)につながるか確かめてください。" >&2
+    # 入っていればその版のまま続ける
+    VERSION="$("$real" --version 2> /dev/null || true)"
+    VERSION="${VERSION#codex-cli }"
+    [ -n "$VERSION" ] || exit 1
+  fi
 fi
 
 if [ "$("$real" --version 2> /dev/null || true)" != "codex-cli ${VERSION}" ]; then

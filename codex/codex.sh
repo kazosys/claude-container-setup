@@ -129,6 +129,48 @@ for _v in $(compgen -v CODEX_AUTH_JSON || true); do
 done
 unset -v _v
 
+# コンテナを起動して最初の実行で、Codex CLI を最新版(CODEX_CLI_VERSION があればその版)にそろえる。
+# 環境のスナップショットは数日使い回されるので、セットアップ時に入れた版のままだと古くなる。
+# 確かめたら起動の ID(boot_id)を印に残し、同じコンテナでは 24 時間ごとにしか確かめない。
+# 確かめられない・入れられないときは、入っている版のまま続ける。CODEX_CLI_AUTO_UPDATE=0 で止める。
+update_cli() {
+  [ "${CODEX_CLI_AUTO_UPDATE:-1}" != 0 ] || return 0
+  local prefix="${real%/bin/codex}"
+  [ "$prefix" != "$real" ] || return 0
+  local state_dir="${CLAUDE_SETUP_STATE_DIR:-${HOME}/.local/state/claude-container-setup}"
+  local stamp="${state_dir}/codex-update" boot npm_bin
+  boot="$(head -n 1 "${CLAUDE_SETUP_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2> /dev/null || true)"
+  boot="${boot:-unknown}"
+  checked() { [ "$(head -n 1 "$stamp" 2> /dev/null || true)" = "$boot" ] && [ -n "$(find "$stamp" -mmin -1440 2> /dev/null)" ]; }
+  checked && return 0
+  npm_bin="$(command -v npm 2> /dev/null)" || return 0
+  mkdir -p "$state_dir" 2> /dev/null || return 0
+  (
+    # 同時に流れた codex どうしで入れ直しが重ならないようにする
+    if command -v flock > /dev/null; then flock -w 600 9 || exit 0; fi
+    checked && exit 0
+    want="${CODEX_CLI_VERSION:-latest}"
+    if [ "$want" = latest ]; then
+      want="$(timeout 30 "$npm_bin" view @openai/codex@latest version 2> /dev/null | tail -n 1 || true)"
+      if [[ ! "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
+        echo "codex: Codex CLI の最新版を確かめられませんでした。入っている版のまま続けます(npm のレジストリにつながるか確かめてください)。" >&2
+        exit 0
+      fi
+    fi
+    have="$("$real" --version 2> /dev/null || true)"
+    if [ "$have" != "codex-cli ${want}" ]; then
+      had="${have#codex-cli }"
+      echo "codex: Codex CLI を ${want} に更新します(入っていた版: ${had:-なし})" >&2
+      if ! timeout 600 "$npm_bin" install -g --prefix "$prefix" --no-fund --no-audit "@openai/codex@${want}" > /dev/null 2>&1; then
+        echo "codex: Codex CLI ${want} を入れられませんでした。入っている版のまま続けます(npm のレジストリにつながるか確かめてください)。" >&2
+        exit 0
+      fi
+    fi
+    printf '%s\n' "$boot" > "$stamp"
+  ) 9> "${state_dir}/codex-update.lock"
+}
+update_cli
+
 # ChatGPT ログインの auth.json なら、last_refresh を小数秒 9 桁にそろえて返す(文字列の大小で新旧を比べるため)。
 # refresh token が無い・last_refresh が UTC の RFC 3339 でない・JSON として読めないときは空を返す
 refreshed_at() {
