@@ -159,7 +159,8 @@ update_cli() {
     fi
     have="$("$real" --version 2> /dev/null || true)"
     if [ "$have" != "codex-cli ${want}" ]; then
-      echo "codex: Codex CLI を ${want} に更新します(入っていた版: ${have:+${have#codex-cli }}${have:-なし})" >&2
+      had="${have#codex-cli }"
+      echo "codex: Codex CLI を ${want} に更新します(入っていた版: ${had:-なし})" >&2
       if ! timeout 600 "$npm_bin" install -g --prefix "$prefix" --no-fund --no-audit "@openai/codex@${want}" > /dev/null 2>&1; then
         echo "codex: Codex CLI ${want} を入れられませんでした。入っている版のまま続けます(npm のレジストリにつながるか確かめてください)。" >&2
         exit 0

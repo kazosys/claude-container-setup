@@ -288,7 +288,7 @@ echo boot-1 > "$CLAUDE_SETUP_BOOT_ID_FILE"
 FAKE_NPM_LATEST=0.177.3 CODEX_AUTH_JSON_ORDER_RAIL="$(seed 2026-12-02T00:00:00Z rt-u)" AGY_OAUTH_TOKEN=x run_u
 check "起動して最初の実行で最新版に入れ替える" "$(cat "$FAKE_VERSION_FILE")" 0.177.3
 check "入れ替えは codex の本体と同じフォルダに入れる" "$(grep -c -- "--prefix $work/prefix " "$FAKE_NPM_LOG")" 1
-check "入れ替えたことを標準エラーに出す" "$(grep -c '0.177.3 に更新します' "$work/stderr")" 1
+check "入れ替えたことを標準エラーに出す" "$(grep -c '0.177.3 に更新します(入っていた版: 0.174.0)$' "$work/stderr")" 1
 check "入れ替えの後で codex を流す" "$(tail -n 1 "$FAKE_LEAK.calls")" "exec test"
 check "npm にも codex にも種を渡さない" "$([ -e "$FAKE_LEAK" ] && echo leaked || echo clean)" clean
 
