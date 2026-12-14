@@ -42,10 +42,13 @@ repo="$(git rev-parse --show-toplevel)"
 case "$mode" in
   research | plan | review) ;;
   *)
-    if ! has_project_prompt "$repo" "$mode"; then
+    found=0
+    project_prompt_file "$repo" "$mode" > /dev/null || found=$?
+    if [ "$found" -eq 1 ]; then
       echo "${mode} のプロンプト(${repo}/scripts/models/prompt-${mode}.md)がありません。" >&2
       usage
     fi
+    [ "$found" -eq 0 ] || exit 1
     ;;
 esac
 
@@ -62,10 +65,12 @@ prompt_names=("$mode" common)
 [ "$mode" != review ] || prompt_names+=(output-review)
 prompt_files=()
 for name in "${prompt_names[@]}"; do
-  if ! file="$(resolve_prompt_file "$repo" "$here" "$name")"; then
+  found=0
+  file="$(resolve_prompt_file "$repo" "$here" "$name")" || found=$?
+  if [ "$found" -eq 1 ]; then
     echo "${name} のプロンプトがありません(${repo}/scripts/models/prompt-${name}.md にも ${here}/prompts/${name}.md にも無い)。" >&2
-    exit 1
   fi
+  [ "$found" -eq 0 ] || exit 1
   prompt_files+=("$file")
 done
 
@@ -105,7 +110,20 @@ else
     echo "${BASE} との分岐点が見つかりません。git fetch origin ${BASE#origin/} を流すか、REVIEW_BASE に比べる起点を置いてください。" >&2
     exit 1
   fi
-  git -C "$repo" diff --no-color --no-ext-diff "$base_sha" -- . ':(exclude)pnpm-lock.yaml' > "$input_dir/pr.diff"
+  # 秘密のファイル(.dev.vars・.env の類。見本の .example は除く)は、追跡されていても差分の中身を渡さない
+  # (モデルに読み取りを禁じているものを、材料として渡さないため。消したファイルも含めるので、名前は差分から拾う)
+  excludes=(':(exclude)pnpm-lock.yaml')
+  secrets=0
+  while IFS= read -r -d '' f; do
+    case "${f##*/}" in
+      *.example) ;;
+      .dev.vars* | .env*)
+        excludes+=(":(exclude,top,literal)${f}")
+        secrets=$((secrets + 1))
+        ;;
+    esac
+  done < <(git -C "$repo" diff --name-only -z "$base_sha" --)
+  git -C "$repo" diff --no-color --no-ext-diff "$base_sha" -- . "${excludes[@]}" > "$input_dir/pr.diff"
   {
     if [ -n "$src" ]; then
       echo "## 設計"
@@ -119,6 +137,7 @@ else
     echo
     echo "## 差分(${BASE} から分かれた ${base_sha:0:7} から作業ツリーまで)"
     echo
+    [ "$secrets" -eq 0 ] || echo "(秘密のファイル ${secrets} 件は、変わっていても中身を入れていない)"
     echo '```diff'
     if [ "$(wc -c < "$input_dir/pr.diff")" -gt "$MAX_DIFF_BYTES" ]; then
       head -c "$MAX_DIFF_BYTES" "$input_dir/pr.diff"

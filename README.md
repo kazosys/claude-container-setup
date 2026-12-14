@@ -88,7 +88,7 @@ model-role impl <指示のファイル>                  # 高難度の実装を
 - 担当が利用枠を使い切ったら、同じ材料で次の控えに頼みます。全員が使い切ったら終了コード 3 で止まります。
 - `review` の比べる起点は、`REVIEW_BASE` があればそれ、無ければ `origin/HEAD` が指す既定のブランチ（それも無ければ `origin/main`）です。
 - **新しいプロジェクトで使う**: プロジェクト側に置くものはありません。共通のプロンプト（[`models/prompts/`](models/prompts)）で、そのまま 4 つの役割を頼めます。`package.json` などから呼ぶときは `"plan": "model-role plan"` のように書きます。
-- **プロンプトをプロジェクトに合わせる**: リポジトリに `scripts/models/prompt-<名前>.md` を置くと、その名前だけ共通のプロンプトの代わりに使います。名前は役割（`research`・`plan`・`review`・`impl`）と、全役割に続ける `common`、レビューの形の `output-review` です。材料のファイルの場所は `{{INPUT}}` と書いた所に入ります。
+- **プロンプトをプロジェクトに合わせる**: リポジトリに `scripts/models/prompt-<名前>.md` を置くと、その名前だけ共通のプロンプトの代わりに使います。名前は役割（`research`・`plan`・`review`・`impl`）と、読み取りだけの役割に続ける `common`、`review` に続けるレビューの形の `output-review` です。読み取りだけの役割では、材料のファイルの場所が `{{INPUT}}` と書いた所に入ります。`impl` は決まりのファイル（`impl`）だけを使い、`common` は続けず、`{{INPUT}}` も置き換えません。プロンプトはリポジトリの中の通常のファイルにします（リンクは、リポジトリの外の中身をモデルに送りうるので受け付けません）。
 - **役割を足す**: 役割の表にその役割を足し、プロジェクトに `scripts/models/prompt-<役割>.md` を置くと、`model-role <役割> <材料のファイル>` で頼めます（OrderRail の `seo`）。材料はそのまま渡します。
 - **スクリプトを直す**: [`models/`](models) を PR で直します。`model-role` は、コンテナを起動して最初の実行で main の `models/` を取り直すので（[最新版へのそろえ込み](#最新版へのそろえ込み)）、マージの後に起動したコンテナから効きます。テストは `bash models/test.sh` です。
 
@@ -99,7 +99,7 @@ model-role impl <指示のファイル>                  # 高難度の実装を
 - **直し方**: このファイルだけは **PR を作らずに main へ直接 commit してよい** ことにしています。GitHub の画面でファイルを開いて鉛筆のボタンから直すか、Claude のスレッドで「plan の担当を〇〇に替えて、main に直接」と頼みます。ほかのファイルは今までどおり PR で直します。
 - **効くまで**: `model-role` は実行のたびに `https://raw.githubusercontent.com/kazosys/claude-container-setup/main/models/roles.json` を取り直すので、PR のマージもコンテナの作り直しも要りません。raw.githubusercontent.com の配信のキャッシュがあるため、commit から数分かかることがあります。
 - **Claude に任せる**: `cli` を `claude` にした担当は、CLI を起動しません（コンテナの中の `claude` CLI はログインしていません）。スクリプトは引き継ぎだけを出し、作業を進めているエージェントが Agent ツールの subagent を、表の `model`（Agent ツールが選べる別名の `fable`・`opus`・`sonnet`・`haiku`）と `effort`（`low`・`medium`・`high`・`xhigh`・`max`）で起動します。置けるのは作業ツリーを書き換える `impl` の先頭だけです。表に新しい種類の担当を足すときは、先に [`models/`](models) のスクリプトを対応させます（知らない `cli` のある表は、崩れているとみなして使いません）。
-- **検査**: push のたびに GitHub Actions（[`check-roles.yml`](.github/workflows/check-roles.yml)）が [`models/check.sh`](models/check.sh) で形と方針（`impl` は `codex` か `claude` の担当を 1 つだけ、`claude` を置けるのは `impl` の先頭だけ、控えは直前と別の CLI）を確かめ、崩れていればジョブが失敗して通知が届きます。直す前に手元で確かめるときは `bash models/check.sh` を流します。
+- **検査**: push のたびに GitHub Actions（[`check-roles.yml`](.github/workflows/check-roles.yml)）が [`models/check.sh`](models/check.sh) で形と方針（`impl` は `codex` か `claude` の担当を 1 つだけ、`claude` を置けるのは `impl` の先頭だけ、控えは直前と別の CLI）を確かめ、崩れていればジョブが失敗して通知が届きます。`model-role` も実行のたびに同じ `check.sh` を通し、通らない表は使いません。直す前に手元で確かめるときは `bash models/check.sh` を流します。
 - **取れないとき・崩れているとき**: `model-role` は表を使わず、前回取れた写し（`~/.cache/model-roles/roles.json`）で動き、その旨を標準エラーに出します。コンテナではセットアップ時にこの写しを置くので、初回から取れなくても動きます。
 - **手元で試す**: commit する前に新しい表で動かしたいときは、`MODEL_ROLES_FILE=<表のファイル>` を付けて `model-role` を流します。
 
@@ -109,7 +109,7 @@ Claude の環境はセットアップ後のコンテナのスナップショッ�
 
 - `codex`: `npm view @openai/codex@latest version` で最新版を確かめ、入っている版と違えば `npm install -g` で入れ替えてから本体を流します（数秒かかります）。環境変数 `CODEX_CLI_VERSION` があれば、最新版ではなくその版にそろえます。
 - `agy`: `agy update` を流してから本体を流します。更新の出力は標準エラーに出すので、`agy -p` の出力を読むスクリプトには混ざりません。
-- `model-role`: このリポジトリの main の tar.gz を `codeload.github.com` から取り、`models/` のスクリプトの構文を確かめてから、控えてある `~/.local/share/claude-container-setup/models/` と丸ごと入れ替えて動きます。
+- `model-role`: このリポジトリの main の tar.gz を `codeload.github.com` から取り、`models/` のスクリプトとプロンプトがそろっていて構文が通ることを確かめます。入っている版と違えば `~/.local/state/claude-container-setup/models/` に版ごとのフォルダで置き、`current` のリンクを切り替えてから動きます（セットアップが控えた `~/.local/share/claude-container-setup/models/` は書き換えません。動いている最中の `model-role` は、始めに選んだ版を最後まで使います）。
 
 確かめた印はコンテナの起動 ID（`/proc/sys/kernel/random/boot_id`）と一緒に `~/.local/state/claude-container-setup/` に残し、同じコンテナでは 24 時間に 1 回しか確かめません。確かめられない・入れられないときは案内を標準エラーに出し、入っている版のまま動きます。止めたいときは `CODEX_CLI_AUTO_UPDATE=0` / `AGY_CLI_AUTO_UPDATE=0` / `MODEL_SCRIPTS_AUTO_UPDATE=0` を置きます。
 

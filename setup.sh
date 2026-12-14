@@ -92,25 +92,21 @@ install_cli_entrypoint() {
 }
 step "CLI エントリポイント" install_cli_entrypoint
 
-# ほかのモデルに役割を頼むコマンド model-role を置く。本体は控えた models/model-role.sh で、最初の実行で自分を最新版にそろえる。
-# 本体が無いのは、そろえ込みがフォルダを入れ替える一瞬だけなので、少し待ってから呼ぶ
+# ほかのモデルに役割を頼むコマンド model-role を置く。入口(models/entry.sh)は、最新版へのそろえ込みが取り直した版があればそれを、
+# 無ければ控えた models/model-role.sh を呼ぶ。セットアップを流したら、取り直した版の選択と確かめた印を消し、
+# いま控えた版から動かして、次の実行で main と確かめ直させる(古い取り直しが、新しく控えた版より先に使われないように)。
 model_role_marker="# model-role-entrypoint"
 install_model_role_cli() {
-  local tmp
-  [ -f "${here}/models/model-role.sh" ] || return 0
+  local tmp state_dir="${CLAUDE_SETUP_STATE_DIR:-${HOME}/.local/state/claude-container-setup}"
+  [ -f "${here}/models/entry.sh" ] || return 0
   mkdir -p "$local_bin" || return 1
   tmp="$(mktemp "${local_bin}/model-role.XXXXXX")" || return 1
-  if ! {
-    printf '#!/usr/bin/env bash\n'
-    printf '%s\n' "$model_role_marker"
-    printf 'f="${HOME}/.local/share/claude-container-setup/models/model-role.sh"\n'
-    printf '[ -f "$f" ] || sleep 1\n'
-    printf 'exec bash "$f" "$@"\n'
-  } > "$tmp"; then
+  if ! cp "${here}/models/entry.sh" "$tmp"; then
     rm -f "$tmp"
     return 1
   fi
   chmod 755 "$tmp" && mv -f "$tmp" "${local_bin}/model-role" || { rm -f "$tmp"; return 1; }
+  rm -f "${state_dir}/models/current" "${state_dir}/models-update"
 }
 step "model-role コマンド" install_model_role_cli
 
@@ -413,7 +409,7 @@ if [ "$run_project_hooks" -eq 1 ]; then
   if [ -f "${here}/models/roles.json" ] && [ ! -f "$model_roles_cache" ]; then
     step "役割の表の写しの再反映" install_model_roles
   fi
-  if [ -f "${here}/models/model-role.sh" ] \
+  if [ -f "${here}/models/entry.sh" ] \
     && { [ ! -x "${local_bin}/model-role" ] || ! grep -qF "$model_role_marker" "${local_bin}/model-role" 2>/dev/null; }; then
     step "model-role コマンドの再反映" install_model_role_cli
   fi

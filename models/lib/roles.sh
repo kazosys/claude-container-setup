@@ -1,6 +1,6 @@
 # 役割の表(役割ごとの担当と控え)を読む。run.sh と implement.sh が source する。
 # 表の正本は全プロジェクト共通の kazosys/claude-container-setup の models/roles.json にあり、実行のたびに main から取る。
-# 取れた表は形を確かめて手元に写しを残す。取れないとき・形が崩れているときは、前回取れた写しで動く
+# 取れた表は check.sh で確かめて手元に写しを残す。取れないとき・崩れているときは、前回取れた写しで動く
 # (コンテナではセットアップ時に claude-container-setup が写しを置く)。
 #
 #   MODEL_ROLES_FILE   取りに行かずに使う表のファイル(commit する前に手元で試すときとテスト)
@@ -11,22 +11,16 @@ model_roles_source="claude-container-setup の models/roles.json"
 model_roles_url="${MODEL_ROLES_URL:-https://raw.githubusercontent.com/kazosys/claude-container-setup/main/models/roles.json}"
 model_roles_cache="${MODEL_ROLES_CACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/model-roles/roles.json}"
 
-# ファイルの表が使える形なら、その表を 1 行の JSON で標準出力に書く(検査した内容をそのまま使うため、読むのは 1 回だけ)。
-# JSON はちょうど 1 つで、役割名をキーにしたオブジェクト。
-# 各役割は空でない配列で、各要素は cli(codex・agy・claude)・model(空でない文字列)・effort(任意の空でない文字列)だけを持つ。
-# model と effort に改行などの制御文字は許さない(スクリプトが 1 行に 1 つずつ読むので、項目がずれる)。
-# claude は CLI の起動ではなく、エージェントが Agent ツールで起動する subagent を指す。引き継ぎを出せるのは implement.sh だけなので、
-# impl の先頭のほかに claude を置いた表は使わない。
+# 表が使えるかどうかは check.sh で決める(push のたびの CI とセットアップと同じ検査。形のほか、要る役割がそろっているか、
+# impl の先頭が codex か claude か、claude の置き場所とモデルの別名、控えが直前と別の CLI かまで見る)
+model_roles_check="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/check.sh"
+
+# ファイルの表が使えるなら、その表を 1 行の JSON で標準出力に書く(検査した内容をそのまま使うため、ファイルを読むのは 1 回だけ)。
 read_model_roles() {
-  [ -f "$1" ] && jq -esc '
-    def text: type == "string" and length > 0 and (test("[[:cntrl:]]") | not);
-    def entry: type == "object" and (keys - ["cli", "model", "effort"] | length == 0)
-      and (.cli == "codex" or .cli == "agy" or .cli == "claude") and (.model | text) and ((has("effort") | not) or (.effort | text));
-    def shape: type == "object" and length > 0 and all(.[]; type == "array" and length > 0 and all(.[]; entry));
-    def claude_only_heads_impl: all(to_entries[]; .key as $role
-      | all(.value | to_entries[]; .value.cli != "claude" or ($role == "impl" and .key == 0)));
-    if length == 1 and (.[0] | if shape then claude_only_heads_impl else false end) then .[0] else false end
-  ' -- "$1" 2> /dev/null
+  local content
+  [ -f "$1" ] && content="$(cat -- "$1" 2> /dev/null)" \
+    && bash "$model_roles_check" /dev/stdin <<< "$content" > /dev/null 2>&1 \
+    && jq -c . <<< "$content" 2> /dev/null
 }
 
 # 使える表を標準出力に書く。使える表が 1 つも無ければ、理由と直し方を標準エラーに出して 1 を返す。
@@ -38,7 +32,8 @@ load_model_roles() {
 
   if [ -n "${MODEL_ROLES_FILE:-}" ]; then
     read_model_roles "$MODEL_ROLES_FILE" && return 0
-    echo "MODEL_ROLES_FILE に指定した ${MODEL_ROLES_FILE} を、役割の表として読めません。cli・model・effort の形を直してください。" >&2
+    echo "MODEL_ROLES_FILE に指定した ${MODEL_ROLES_FILE} を、役割の表として使えません。" >&2
+    bash "$model_roles_check" "$MODEL_ROLES_FILE" > /dev/null || true
     return 1
   fi
 

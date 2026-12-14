@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 全プロジェクト共通の役割の表(models/roles.json)の形と方針を確かめる。main へ直接 commit したあとに GitHub Actions が流し、
-# 手元では `bash models/check.sh [表のファイル]` で流す。各プロジェクトのスクリプトも実行時に同じ形を検査し、
-# 崩れた表は使わずに前回取れた写しで動く。
+# 手元では `bash models/check.sh [表のファイル]` で流す。model-role も実行のたびにこの検査を通し(lib/roles.sh)、
+# 通らない表は使わずに前回取れた写しで動く。
 #
 # 形: 役割名をキーにしたオブジェクト。各役割は空でない配列で、先頭が担当、2 つ目からが控え。
 #     各要素は cli(codex・agy・claude)・model(空でない文字列)・effort(任意。Codex の reasoning effort か、Claude の subagent の effort)だけを持つ。

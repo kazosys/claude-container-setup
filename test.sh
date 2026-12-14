@@ -28,7 +28,8 @@ check() {
 src="$work/src"
 mkdir -p "$src/agy" "$src/codex" "$src/skills/codex-container-login" "$src/rules" "$src/models"
 cp "$here/models/roles.json" "$here/models/check.sh" "$src/models/"
-# model-role の本体は、控えから呼ばれたことがわかる偽物にする(本物は models/test.sh で確かめる)
+# model-role の入口は本物、本体は、控えから呼ばれたことがわかる偽物にする(本物は models/test.sh で確かめる)
+cp "$here/models/entry.sh" "$src/models/"
 printf '#!/usr/bin/env bash\necho "model-role:$*"\n' > "$src/models/model-role.sh"
 cp "$here/setup.sh" "$src/setup.sh"
 cp "$here/skills/codex-container-login/SKILL.md" "$src/skills/codex-container-login/SKILL.md"

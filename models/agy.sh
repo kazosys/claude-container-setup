@@ -89,7 +89,7 @@ settings="$(jq -cn --argjson secrets "$secret_rules" '{
 
 cd "$repo"
 # 認証は Google アカウントだけなので、API キーが環境にあっても agy には渡さない
-unset GEMINI_API_KEY
+unset GEMINI_API_KEY OPENAI_API_KEY
 # 標準入力は閉じておく(開いたままだと入力を待って止まることがある)
 if ! "$agy_bin" --model "$MODEL" \
   --settings "$settings" \
@@ -115,7 +115,8 @@ if ! "$agy_bin" --model "$MODEL" \
 fi
 
 status="$(jq -r '.status // empty' "$work/out.json")"
-jq -r '.response // empty' "$work/out.json" > "$out"
+# 空の回答は書かない(jq -r は空の文字列でも改行を書くので、下の「空でないか」の確かめをすり抜ける)
+jq -r '.response // empty | select(length > 0)' "$work/out.json" > "$out"
 if [ "$status" != "SUCCESS" ] || [ ! -s "$out" ]; then
   echo "agy の回答が終わりませんでした(status: ${status:-不明})" >&2
   exit 1
