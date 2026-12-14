@@ -307,6 +307,59 @@ has "impl の codex にもログインのフォルダの読み取りを禁じる
 has "impl の codex にもログインの共有フォルダの読み取りを禁じる" "$args" "\"$(realpath "$work/codex-auth")\"=\"deny\""
 lacks "impl の codex にも見本(.example)は禁じない" "$args" ".env.example"
 rm -f "$proj/.env" "$proj/.env.example"
+
+echo "=== 禁じる一覧を作れないときと、ログインのフォルダの場所"
+failbin="$work/failbin"
+mkdir -p "$failbin"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$failbin/find"
+chmod 755 "$failbin/find"
+for role in impl plan; do
+  rm -f "$work/args"
+  ENV=(MODEL_ROLES_FILE="$table" FAKE_ARGS="$work/args" PATH="$failbin:$PATH")
+  run "$role" -
+  check "$role: 秘密のファイルを調べきれなければ止める" "$status:$out" "1:"
+  [ ! -e "$work/args" ] && r=呼ばない || r=呼んだ
+  check "$role: 秘密のファイルを調べきれなければ codex を起動しない" "$r" 呼ばない
+  has "$role: 起動しない理由を知らせる" "$err" "秘密のファイルを調べきれなかった"
+done
+ln -s "$work/none" "$proj/.env"
+for role in impl plan; do
+  rm -f "$work/args"
+  ENV=(MODEL_ROLES_FILE="$table" FAKE_ARGS="$work/args")
+  run "$role" -
+  check "$role: 先の無いリンクの秘密のファイルがあれば止める" "$status:$out" "1:"
+  [ ! -e "$work/args" ] && r=呼ばない || r=呼んだ
+  check "$role: 先の無いリンクの秘密のファイルがあれば codex を起動しない" "$r" 呼ばない
+done
+rm -f "$proj/.env"
+nl_file="$proj/.env"$'\n'"x"
+echo "SECRET=1" > "$nl_file"
+ENV=(MODEL_ROLES_FILE="$table" FAKE_ARGS="$work/args")
+run impl -
+args="$(cat "$work/args")"
+has "名前に改行を含む秘密のファイルも 1 つのパスとして禁じる" "$args" "\"${proj}/.env\\nx\"=\"deny\""
+rm -f "$nl_file"
+mkdir -p "$proj/sub"
+ENV=(MODEL_ROLES_FILE="$table" FAKE_ARGS="$work/args" CODEX_HOME=rel-codex)
+DIR="$proj/sub"
+run impl -
+DIR="$proj"
+args="$(cat "$work/args")"
+has "相対パスの CODEX_HOME は、codex を起動するリポジトリのルートから解いて禁じる" "$args" "\"${proj}/rel-codex\"=\"deny\""
+[ -d "$proj/rel-codex" ] && [ ! -e "$proj/sub/rel-codex" ] && r=ルート || r=ちがう
+check "相対パスの CODEX_HOME は、リポジトリのルートに作る" "$r" ルート
+rm -rf "$proj/rel-codex" "$proj/sub"
+ENV=(MODEL_ROLES_FILE="$table" FAKE_ARGS="$work/args" CODEX_HOME="$work/newparent/codex-home")
+run impl -
+args="$(cat "$work/args")"
+check "親の無い CODEX_HOME も、親ごと作って起動する" "$status" 0
+has "親の無い CODEX_HOME も禁じる" "$args" "\"$(realpath "$work/newparent/codex-home")\"=\"deny\""
+ENV=(MODEL_ROLES_FILE="$table" FAKE_ARGS="$work/args" CODEX_AUTH_STORE="$work/nostore/codex-auth")
+run impl -
+check "親の無い共有フォルダは作らずに起動する(ラッパーも使わない)" "$status" 0
+[ ! -e "$work/nostore" ] && r=作らない || r=作った
+check "親の無い共有フォルダは作らない" "$r" 作らない
+ENV=(MODEL_ROLES_FILE="$table" FAKE_CODEX=prompt FAKE_ARGS="$work/args")
 DIR="$own"
 run impl -
 check "プロジェクトの prompt-impl.md があれば、その決まりを渡す" "$status:$out" "0:このプロジェクトの実装の決まり

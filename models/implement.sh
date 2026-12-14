@@ -75,11 +75,6 @@ fi
 # codex_bin と codex_failure を用意する。agy のログインの種と Search Console の OAuth はここで消す
 . "${here}/lib/codex-bin.sh"
 . "${here}/lib/secrets.sh"
-denies="$(codex_secret_denies "$repo")" || {
-  echo "読み取りを禁じる秘密のファイルを調べきれなかったので、codex を起動しません。" >&2
-  exit 1
-}
-permissions="permissions={model_role_impl={extends=\":workspace\",filesystem={${denies}},network={enabled=false}}}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -90,6 +85,12 @@ task="$(cat "$work/task.md")"
 prompt="${rules}"$'\n\n'"## 指示"$'\n\n'"${task}"
 
 cd "$repo"
+# 禁じる一覧は cd の後で作る(相対パスの CODEX_HOME などを、codex のラッパーと同じ場所に解くため)
+denies="$(codex_secret_denies "$repo")" || {
+  echo "読み取りを禁じる秘密のファイルを調べきれなかったので、codex を起動しません。" >&2
+  exit 1
+}
+permissions="permissions={model_role_impl={extends=\":workspace\",filesystem={${denies}},network={enabled=false}}}"
 # 許可の要る操作は尋ねずに拒ませる。標準入力は閉じておく(開いたままだと入力を待って止まることがある)
 "$codex_bin" exec \
   -m "$MODEL" \

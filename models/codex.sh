@@ -27,15 +27,16 @@ fi
 . "${here}/lib/codex-bin.sh"
 . "${here}/lib/secrets.sh"
 
+cd "$repo"
 # この実行だけの権限のプロファイルで、読み取りだけを許し(書き込みとネットワークを禁じる)、秘密のファイルとログインのトークンの
-# フォルダは読み取りも禁じる(lib/secrets.sh の codex_secret_denies)。--sandbox を渡すとプロファイルが無視されるので渡さない
+# フォルダは読み取りも禁じる(lib/secrets.sh の codex_secret_denies。相対パスの CODEX_HOME などを codex と同じ場所に解くため、
+# cd の後で作る)。--sandbox を渡すとプロファイルが無視されるので渡さない
 denies="$(codex_secret_denies "$repo")" || {
   echo "読み取りを禁じる秘密のファイルを調べきれなかったので、codex を起動しません。" >&2
   exit 1
 }
 permissions="permissions={model_role_read={extends=\":read-only\",filesystem={${denies}},network={enabled=false}}}"
 
-cd "$repo"
 # 許可の要る操作は尋ねずに拒ませる。標準入力は閉じておく(開いたままだと入力を待って止まることがある)
 timeout "$MODEL_TIMEOUT" "$codex_bin" exec \
   -m "$MODEL" \
