@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 全テスト(agy/test.sh・codex/test.sh・setup.sh と models/check.sh の単体テスト)を実行する。ネットワークは使わない。
+# 全テスト(agy/test.sh・codex/test.sh・models/test.sh と、setup.sh と models/check.sh の単体テスト)を実行する。ネットワークは使わない。
 #
 #   bash test.sh
 set -euo pipefail
@@ -11,6 +11,9 @@ bash "$here/agy/test.sh"
 
 echo "=== codex/test.sh"
 bash "$here/codex/test.sh"
+
+echo "=== models/test.sh"
+bash "$here/models/test.sh"
 
 echo "=== setup.sh"
 work="$(mktemp -d)"
@@ -25,6 +28,9 @@ check() {
 src="$work/src"
 mkdir -p "$src/agy" "$src/codex" "$src/skills/codex-container-login" "$src/rules" "$src/models"
 cp "$here/models/roles.json" "$here/models/check.sh" "$src/models/"
+# model-role の入口は本物、本体は、控えから呼ばれたことがわかる偽物にする(本物は models/test.sh で確かめる)
+cp "$here/models/entry.sh" "$src/models/"
+printf '#!/usr/bin/env bash\necho "model-role:$*"\n' > "$src/models/model-role.sh"
 cp "$here/setup.sh" "$src/setup.sh"
 cp "$here/skills/codex-container-login/SKILL.md" "$src/skills/codex-container-login/SKILL.md"
 cp "$here/rules/pstack-models.md" "$src/rules/pstack-models.md"
@@ -183,6 +189,10 @@ check "Case 1 (.nvmrc なし): .profile に 1 行書かれる" "$(grep -c '# cla
 check "Case 1 (.nvmrc なし): .bashrc に 1 行書かれる" "$(grep -c '# claude-container-setup-path' "$home1/.bashrc")" 1
 check "Case 1 (.nvmrc なし): .local/bin に node シムを作らない" "$([ ! -e "$home1/.local/bin/node" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): .local/bin/claude-container-setup を置く" "$([ -x "$home1/.local/bin/claude-container-setup" ] && echo ok || echo ng)" ok
+check "Case 1 (.nvmrc なし): .local/bin/model-role が、控えた models/model-role.sh を引数ごと呼ぶ" \
+  "$(HOME="$home1" "$home1/.local/bin/model-role" plan - 2>&1)" "model-role:plan -"
+check "Case 1 (.nvmrc なし): 控えた models/ のスクリプトは実行できる" \
+  "$([ -x "$home1/.local/share/claude-container-setup/models/model-role.sh" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): コンテナ用 codex-container-login スキルを置く" "$([ -f "$home1/.claude/skills/codex-container-login/SKILL.md" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): コンテナ用 pstack-models.md ルールを置く" \
   "$([ -f "$home1/.claude/rules/pstack-models.md" ] && grep -qxF 'feature, refactoring: opus xhigh' "$home1/.claude/rules/pstack-models.md" && echo ok || echo ng)" ok
@@ -285,7 +295,7 @@ node -v > "$STUB_OUT/hook.node"
 echo 'export PATH="/opt/node24/bin:$HOME/.local/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 # orderrail-container-node' > "$HOME/.profile"
 printf '#!/usr/bin/env bash\n# old-single-project-codex-wrapper\nexit 0\n' > "$HOME/.local/bin/codex"
 chmod 755 "$HOME/.local/bin/codex"
-rm -f "$HOME/.local/bin/node" "$HOME/.local/bin/pnpm"
+rm -f "$HOME/.local/bin/node" "$HOME/.local/bin/pnpm" "$HOME/.local/bin/model-role"
 EOF
 chmod 755 "$proj5/order-rail/scripts/container/setup.sh"
 status5=0
@@ -302,6 +312,8 @@ check "Case 5 (親ディレクトリ + --with-project): 子フックが node24 �
 check "Case 5 (親ディレクトリ + --with-project): 独自フックがある時は自動 pnpm install を二重実行しない" "$([ ! -e "$out5/pnpm.log" ] && echo ok || echo ng)" ok
 check "Case 5 (親ディレクトリ + --with-project): 上書きされた .profile を修復する" "$(grep -c '# claude-container-setup-path' "$home5/.profile")" 1
 check "Case 5 (親ディレクトリ + --with-project): 上書きされた codex ラッパーを修復する" "$(grep -c '# codex-multi-project-wrapper' "$home5/.local/bin/codex")" 1
+check "Case 5 (親ディレクトリ + --with-project): 消された model-role を修復する" \
+  "$(HOME="$home5" "$home5/.local/bin/model-role" review 2>&1)" "model-role:review"
 check "Case 5 (親ディレクトリ + --with-project): 消された node シムと pnpm ラッパーを修復する" \
   "$(env -i PATH="$home5/.local/bin:$opt_root/node22/bin:/usr/bin:/bin" HOME="$home5" node -v),$(env -i PATH="$home5/.local/bin:$opt_root/node22/bin:/usr/bin:/bin" HOME="$home5" pnpm -v)" \
   "v24.0.0,pnpm-on-v24.0.0-prompt=0"
