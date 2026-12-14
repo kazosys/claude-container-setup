@@ -73,11 +73,12 @@ ChatGPT ログインの `refresh_token` は使うたびにローテーション�
 
 ## 役割の表を直す
 
-[`models/roles.json`](models/roles.json) は、ほかのモデルに頼む役割ごとに、先頭を担当、2 つ目からを控えとして `cli`（`codex` か `agy`）・`model`・`effort`（Codex の reasoning effort。省略可）を並べた表です。担当が利用枠を使い切ると、スクリプトは次の控えに同じ材料で頼みます。
+[`models/roles.json`](models/roles.json) は、ほかのモデルに頼む役割ごとに、先頭を担当、2 つ目からを控えとして `cli`（`codex`・`agy`・`claude`）・`model`・`effort`（Codex の reasoning effort か、Claude の subagent の effort。省略可）を並べた表です。担当が利用枠を使い切ると、スクリプトは次の控えに同じ材料で頼みます。作業ツリーを書き換える `impl` だけは担当を 1 つにし、控えには回しません。
 
 - **直し方**: このファイルだけは **PR を作らずに main へ直接 commit してよい** ことにしています。GitHub の画面でファイルを開いて鉛筆のボタンから直すか、Claude のスレッドで「plan の担当を〇〇に替えて、main に直接」と頼みます。ほかのファイルは今までどおり PR で直します。
 - **効くまで**: 各プロジェクトのスクリプトは実行のたびに `https://raw.githubusercontent.com/kazosys/claude-container-setup/main/models/roles.json` を取り直すので、PR のマージもコンテナの作り直しも要りません。raw.githubusercontent.com の配信のキャッシュがあるため、commit から数分かかることがあります。
-- **検査**: push のたびに GitHub Actions（[`check-roles.yml`](.github/workflows/check-roles.yml)）が [`models/check.sh`](models/check.sh) で形と方針（`impl` の先頭は `codex`、控えは直前と別の CLI）を確かめ、崩れていればジョブが失敗して通知が届きます。直す前に手元で確かめるときは `bash models/check.sh` を流します。
+- **Claude に任せる**: `cli` を `claude` にした担当は、CLI を起動しません（コンテナの中の `claude` CLI はログインしていません）。スクリプトは引き継ぎだけを出し、作業を進めているエージェントが Agent ツールの subagent を、表の `model`（Agent ツールが選べる別名の `fable`・`opus`・`sonnet`・`haiku`）と `effort`（`low`・`medium`・`high`・`xhigh`・`max`）で起動します。置けるのは作業ツリーを書き換える `impl` の先頭だけです。`claude` を知らない古いスクリプトは表を崩れているとみなすので、各プロジェクトのスクリプトを先に対応させます（OrderRail は `scripts/models/implement.sh`）。
+- **検査**: push のたびに GitHub Actions（[`check-roles.yml`](.github/workflows/check-roles.yml)）が [`models/check.sh`](models/check.sh) で形と方針（`impl` は `codex` か `claude` の担当を 1 つだけ、`claude` を置けるのは `impl` の先頭だけ、控えは直前と別の CLI）を確かめ、崩れていればジョブが失敗して通知が届きます。直す前に手元で確かめるときは `bash models/check.sh` を流します。
 - **取れないとき・崩れているとき**: スクリプトは表を使わず、前回取れた写し（`~/.cache/model-roles/roles.json`）で動き、その旨を標準エラーに出します。コンテナではセットアップ時にこの写しを置くので、初回から取れなくても動きます。
 - **手元で試す**: commit する前に新しい表で動かしたいときは、各プロジェクトで `MODEL_ROLES_FILE=<表のファイル>` を付けてスクリプトを流します。
 
