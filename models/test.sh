@@ -292,8 +292,21 @@ check "codex には、実装担当の決まりに続けて指示を渡す" "$sta
 
 依頼"
 args="$(cat "$work/args")"
-has "impl の codex には作業ツリーへの書き込みだけを許す" "$args" "workspace-write"
-has "impl の codex のネットワークは切る" "$args" "sandbox_workspace_write.network_access=false"
+has "impl の codex には実装のプロファイルを渡す" "$args" 'default_permissions="model_role_impl"'
+has "impl のプロファイルは作業ツリーへの書き込みだけを許す :workspace を継ぐ" "$args" 'model_role_impl={extends=":workspace"'
+has "impl の codex のネットワークは切る" "$args" 'network={enabled=false}'
+has "impl の codex にも、許可の要る操作は尋ねずに拒ませる" "$args" 'approval_policy="never"'
+lacks "impl の codex に sandbox の指定を渡さない(プロファイルが無視されるため)" "$args" "--sandbox"
+lacks "impl の codex に古い sandbox の設定を渡さない" "$args" "sandbox_workspace_write"
+echo "SECRET=1" > "$proj/.env"
+echo "EXAMPLE=1" > "$proj/.env.example"
+run impl -
+args="$(cat "$work/args")"
+has "impl の codex にも秘密のファイルの読み取りを禁じる" "$args" "\"${proj}/.env\"=\"deny\""
+has "impl の codex にもログインのフォルダの読み取りを禁じる" "$args" "\"$(realpath "$home/.codex")\"=\"deny\""
+has "impl の codex にもログインの共有フォルダの読み取りを禁じる" "$args" "\"$(realpath "$work/codex-auth")\"=\"deny\""
+lacks "impl の codex にも見本(.example)は禁じない" "$args" ".env.example"
+rm -f "$proj/.env" "$proj/.env.example"
 DIR="$own"
 run impl -
 check "プロジェクトの prompt-impl.md があれば、その決まりを渡す" "$status:$out" "0:このプロジェクトの実装の決まり

@@ -27,28 +27,12 @@ fi
 . "${here}/lib/codex-bin.sh"
 . "${here}/lib/secrets.sh"
 
-# この実行だけの権限のプロファイルで、読み取りだけを許し(書き込みとネットワークを禁じる)、秘密のファイルは読み取りも禁じる。
-# 禁じるのは、作業ツリーの秘密のファイルと、ログインのトークンを置くフォルダごと(codex のラッパーが起動の後に書き戻す auth.json も
-# 含めるため)。sandbox(bubblewrap)は無いパスとリンクを通るパスを禁じられない(親のフォルダを作ろうとして失敗する)ので、
-# Codex のフォルダは先に作り、在るものだけをリンクを解いて渡す。どれかを調べきれなければ起動しない(set -e で止まる)。
-# --sandbox を渡すとプロファイルが無視されるので渡さない
-deny_paths=()
-files="$(repo_secret_files "$repo")"
-while IFS= read -r f; do
-  [ -n "$f" ] || continue
-  p="$(realpath -- "$f")"
-  deny_paths+=("$p")
-done <<< "$files"
-for dir in "${codex_auth_dirs[@]}" "$(dirname "$agy_token_file")"; do
-  [ -n "$dir" ] || continue
-  case "$dir" in /*) ;; *) dir="${PWD}/${dir}" ;; esac
-  if [ "$dir" != "$(dirname "$agy_token_file")" ] && [ ! -e "$dir" ] && [ -d "$(dirname "$dir")" ]; then mkdir -m 700 -- "$dir"; fi
-  if [ -d "$dir" ]; then
-    p="$(realpath -- "$dir")"
-    deny_paths+=("$p")
-  fi
-done
-denies="$(printf '%s\n' "${deny_paths[@]}" | jq -Rrn '[inputs | select(length > 0)] | unique | map("\(tojson)=\"deny\"") | join(",")')"
+# この実行だけの権限のプロファイルで、読み取りだけを許し(書き込みとネットワークを禁じる)、秘密のファイルとログインのトークンの
+# フォルダは読み取りも禁じる(lib/secrets.sh の codex_secret_denies)。--sandbox を渡すとプロファイルが無視されるので渡さない
+denies="$(codex_secret_denies "$repo")" || {
+  echo "読み取りを禁じる秘密のファイルを調べきれなかったので、codex を起動しません。" >&2
+  exit 1
+}
 permissions="permissions={model_role_read={extends=\":read-only\",filesystem={${denies}},network={enabled=false}}}"
 
 cd "$repo"

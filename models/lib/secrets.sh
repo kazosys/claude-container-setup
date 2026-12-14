@@ -1,4 +1,4 @@
-# ほかのモデルに読み取りを禁じるパスを、1 行に 1 つずつ書く。agy.sh と codex.sh が source する。
+# ほかのモデルに読み取りを禁じるパスを、1 行に 1 つずつ書く。agy.sh・codex.sh・implement.sh が source する。
 # 作業ツリーの秘密のファイル(.dev.vars・.env の類。見本の .example は除く)と、agy と Codex CLI のログインのトークン。
 
 agy_token_file="${HOME}/.gemini/antigravity-cli/antigravity-oauth-token"
@@ -29,4 +29,33 @@ secret_paths() {
       fi
     done
   } | sort -u
+}
+
+# Codex の権限のプロファイルの filesystem に書く、読み取りも禁じるパスの一覧(TOML のインラインテーブルの中身)を書く。
+# codex.sh(読み取りだけ)と implement.sh(作業ツリーへの書き込み)が同じ一覧を使う。
+# 禁じるのは、作業ツリーの秘密のファイルと、ログインのトークンを置くフォルダごと(codex のラッパーが起動の後に書き戻す auth.json も
+# 含めるため)。sandbox(bubblewrap)は無いパスとリンクを通るパスを禁じられない(親のフォルダを作ろうとして失敗する)ので、
+# Codex のフォルダは先に作り、在るものだけをリンクを解いて渡す。どれかを調べきれなければ失敗を返す(禁じる一覧が欠けたまま起動しないため)
+codex_secret_denies() {
+  local repo="$1" files f p dir agy_dir paths=()
+  files="$(repo_secret_files "$repo")" || return 1
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    p="$(realpath -- "$f")" || return 1
+    paths+=("$p")
+  done <<< "$files"
+  agy_dir="$(dirname "$agy_token_file")"
+  for dir in "${codex_auth_dirs[@]}" "$agy_dir"; do
+    [ -n "$dir" ] || continue
+    case "$dir" in /*) ;; *) dir="${PWD}/${dir}" ;; esac
+    if [ "$dir" != "$agy_dir" ] && [ ! -e "$dir" ] && [ -d "$(dirname "$dir")" ]; then
+      mkdir -m 700 -- "$dir" || return 1
+    fi
+    if [ -d "$dir" ]; then
+      p="$(realpath -- "$dir")" || return 1
+      paths+=("$p")
+    fi
+  done
+  [ "${#paths[@]}" -gt 0 ] || return 0
+  printf '%s\n' "${paths[@]}" | jq -Rrn '[inputs | select(length > 0)] | unique | map("\(tojson)=\"deny\"") | join(",")'
 }

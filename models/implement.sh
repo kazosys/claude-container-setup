@@ -6,7 +6,9 @@
 #   model-role impl <指示のファイル>   # ファイルの代わりに - で標準入力から読む
 #
 # 担当が codex のとき: Codex CLI が作業ツリーを書き換え、最後の報告を標準出力に書く。
-#   書き込みは作業ツリーの中だけ(--sandbox workspace-write。ネットワークは明示して切る)。commit と push はさせない。
+#   この実行だけの権限のプロファイル model_role_impl で、書き込みを作業ツリーの中だけに絞り(:workspace を継ぐ)、ネットワークを切り、
+#   秘密のファイルとログインのトークンのフォルダは読み取りも禁じる(codex.sh と同じ一覧。lib/secrets.sh の codex_secret_denies)。
+#   --sandbox を渡すとプロファイルが無視されるので渡さない。commit と push はさせない。
 #   実行の記録は残さない(--ephemeral)。指示やモデルの出力の全文をログに出さないため。
 # 担当が claude のとき: 何も書き換えず、エージェントへの引き継ぎ(Agent ツールに渡す model・effort・プロンプト)を標準出力に書く。
 #   クラウドのコンテナの claude CLI はログインしていないので、ここからは起動しない。エージェントが subagent を起動する。
@@ -72,6 +74,12 @@ fi
 
 # codex_bin と codex_failure を用意する。agy のログインの種と Search Console の OAuth はここで消す
 . "${here}/lib/codex-bin.sh"
+. "${here}/lib/secrets.sh"
+denies="$(codex_secret_denies "$repo")" || {
+  echo "読み取りを禁じる秘密のファイルを調べきれなかったので、codex を起動しません。" >&2
+  exit 1
+}
+permissions="permissions={model_role_impl={extends=\":workspace\",filesystem={${denies}},network={enabled=false}}}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -82,12 +90,13 @@ task="$(cat "$work/task.md")"
 prompt="${rules}"$'\n\n'"## 指示"$'\n\n'"${task}"
 
 cd "$repo"
-# 標準入力は閉じておく(開いたままだと入力を待って止まることがある)
+# 許可の要る操作は尋ねずに拒ませる。標準入力は閉じておく(開いたままだと入力を待って止まることがある)
 "$codex_bin" exec \
   -m "$MODEL" \
   -c "model_reasoning_effort=\"${EFFORT}\"" \
-  --sandbox workspace-write \
-  -c "sandbox_workspace_write.network_access=false" \
+  -c "$permissions" \
+  -c 'default_permissions="model_role_impl"' \
+  -c 'approval_policy="never"' \
   --ephemeral \
   --json \
   -C "$repo" \
