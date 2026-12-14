@@ -353,10 +353,20 @@ roles_check "使われている役割が消えた表を拒む" "{${base}}" "plan
 roles_check "役割名の打ち間違いを拒む" "{${base},\"plna\":[{\"cli\":\"codex\",\"model\":\"m\"}]}" "plan がありません"
 roles_check "JSON として読めない表を拒む" '{"plan":' "JSON として読めません"
 roles_check "空の役割を拒む" '{"plan":[]}' "plan は担当を 1 つ以上"
-roles_check "codex と agy 以外の cli を拒む" '{"plan":[{"cli":"claude","model":"m"}]}' "cli は codex か agy"
+roles_check "知らない cli を拒む" '{"plan":[{"cli":"gemini","model":"m"}]}' "cli は codex・agy・claude のどれか"
 roles_check "空の model を拒む" '{"plan":[{"cli":"codex","model":""}]}' "model が空"
+roles_check "改行のある model を拒む" '{"plan":[{"cli":"codex","model":"m\n"}]}' "plan の 1 番目の model に改行などの制御文字"
+roles_check "改行のある effort を拒む" '{"plan":[{"cli":"codex","model":"m","effort":"high\n"}]}' "plan の 1 番目の effort に改行などの制御文字"
 roles_check "知らないキーを拒む" '{"plan":[{"cli":"codex","model":"m","modle":"x"}]}' "知らないキー modle"
-roles_check "impl の先頭が codex でない表を拒む" '{"impl":[{"cli":"agy","model":"g"}]}' "impl の先頭は codex"
+roles_check "impl の先頭が codex でも claude でもない表を拒む" '{"impl":[{"cli":"agy","model":"g"}]}' "impl の先頭は codex か claude"
+others='"research":[{"cli":"agy","model":"r"}],"plan":[{"cli":"codex","model":"m"}],"review":[{"cli":"codex","model":"v"}],"seo":[{"cli":"agy","model":"s"}]'
+roles_check "impl に控えを置いた表を拒む" '{"impl":[{"cli":"codex","model":"i"},{"cli":"agy","model":"g"}]}' "impl は担当を 1 つだけ"
+roles_check "impl の先頭に claude の subagent を置ける" "{${others},\"impl\":[{\"cli\":\"claude\",\"model\":\"fable\",\"effort\":\"xhigh\"}]}" ok
+roles_check "claude の effort を省いてもよい" "{${others},\"impl\":[{\"cli\":\"claude\",\"model\":\"opus\"}]}" ok
+roles_check "impl の先頭のほかに置いた claude を拒む" '{"plan":[{"cli":"claude","model":"fable"}]}' "plan の 1 番目に claude は置けません"
+roles_check "impl の控えに置いた claude を拒む" '{"impl":[{"cli":"codex","model":"i"},{"cli":"claude","model":"fable"}]}' "impl の 2 番目に claude は置けません"
+roles_check "claude の model が別名でない表を拒む" '{"impl":[{"cli":"claude","model":"claude-fable-5-2"}]}' "fable・opus・sonnet・haiku のどれか"
+roles_check "claude の effort が知らない値の表を拒む" '{"impl":[{"cli":"claude","model":"fable","effort":"ultra"}]}' "low・medium・high・xhigh・max のどれか"
 roles_check "直前と同じ CLI の控えを拒む" '{"plan":[{"cli":"codex","model":"a"},{"cli":"codex","model":"b"}]}' "直前と別の CLI"
 
 if [ "$failures" -gt 0 ]; then
