@@ -188,6 +188,17 @@ check "Case 1 (.nvmrc なし): コンテナ用 pstack-models.md ルールを置�
   "$([ -f "$home1/.claude/rules/pstack-models.md" ] && grep -qxF 'feature, refactoring: opus xhigh' "$home1/.claude/rules/pstack-models.md" && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): 役割の表の写しを ~/.cache/model-roles に置く" \
   "$(cmp -s "$here/models/roles.json" "$home1/.cache/model-roles/roles.json" && echo ok || echo ng)" ok
+# 使える写しがあれば、セットアップの流し直しで同梱の表に戻さない(スクリプトがその後に取った新しい表かもしれない)
+out1b="$work/out1b"
+mkdir -p "$out1b"
+newer="$(jq -c '.plan |= [{"cli":"agy","model":"newer"}]' "$here/models/roles.json")"
+printf '%s\n' "$newer" > "$home1/.cache/model-roles/roles.json"
+( cd "$proj1" && env -i PATH="/usr/bin:/bin" HOME="$home1" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out1b" bash "$src/setup.sh" > /dev/null 2>&1 ) || true
+check "Case 1 (再実行): 使える写しは置き換えない" "$(jq -r '.plan[0].model' "$home1/.cache/model-roles/roles.json")" newer
+printf '{' > "$home1/.cache/model-roles/roles.json"
+( cd "$proj1" && env -i PATH="/usr/bin:/bin" HOME="$home1" CLAUDE_SETUP_OPT_ROOT="$opt_root" STUB_OUT="$out1b" bash "$src/setup.sh" > /dev/null 2>&1 ) || true
+check "Case 1 (再実行): 崩れた写しは同梱の表で置き換える" \
+  "$(cmp -s "$here/models/roles.json" "$home1/.cache/model-roles/roles.json" && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): 共通スクリプトがコピーされる" "$([ -x "$home1/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): agy/install.sh が実行される" "$(cat "$out1/agy.ran" 2>/dev/null || echo ng)" ran
 check "Case 1 (.nvmrc なし): codex/install.sh が実行される" "$(cat "$out1/codex.ran" 2>/dev/null || echo ng)" ran
@@ -333,7 +344,13 @@ roles_check() {
   fi
 }
 check "models/roles.json は使える形" "$(bash "$here/models/check.sh" 2>/dev/null && echo ok || echo ng)" ok
-roles_check "effort を省いてもよい" '{"plan":[{"cli":"codex","model":"m"},{"cli":"agy","model":"g"}]}' ok
+base='"research":[{"cli":"agy","model":"r"}],"impl":[{"cli":"codex","model":"i"}],"review":[{"cli":"codex","model":"v"}],"seo":[{"cli":"agy","model":"s"}]'
+roles_check "effort を省いてもよい" "{${base},\"plan\":[{\"cli\":\"codex\",\"model\":\"m\"},{\"cli\":\"agy\",\"model\":\"g\"}]}" ok
+roles_check "空のファイルを拒む" '' "ちょうど 1 つ"
+roles_check "空白だけのファイルを拒む" '   ' "ちょうど 1 つ"
+roles_check "JSON を 2 つつなげたファイルを拒む" "$(cat "$here/models/roles.json")$(cat "$here/models/roles.json")" "ちょうど 1 つ"
+roles_check "使われている役割が消えた表を拒む" "{${base}}" "plan がありません"
+roles_check "役割名の打ち間違いを拒む" "{${base},\"plna\":[{\"cli\":\"codex\",\"model\":\"m\"}]}" "plan がありません"
 roles_check "JSON として読めない表を拒む" '{"plan":' "JSON として読めません"
 roles_check "空の役割を拒む" '{"plan":[]}' "plan は担当を 1 つ以上"
 roles_check "codex と agy 以外の cli を拒む" '{"plan":[{"cli":"claude","model":"m"}]}' "cli は codex か agy"

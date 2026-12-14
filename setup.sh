@@ -307,10 +307,14 @@ step "コンテナ用ルール" install_container_rules
 
 # 役割の表(models/roles.json)の写しを、各プロジェクトのスクリプトが前回取れた写しとして読む場所に置く。
 # スクリプトは実行のたびに main の表を取りに行き、取れないときだけこの写しで動く。
+# 使える写しがすでにあれば、スクリプトがその後に取った新しい表かもしれないので置き換えない。
 install_model_roles() {
   local src="${here}/models/roles.json" tmp
   [ -f "$src" ] || return 0
-  bash "${here}/models/check.sh" "$src" 2>/dev/null || { echo "models/roles.json の形が崩れているので、写しを置きません" >&2; return 1; }
+  if [ -f "$model_roles_cache" ] && bash "${here}/models/check.sh" "$model_roles_cache" 2>/dev/null; then
+    return 0
+  fi
+  bash "${here}/models/check.sh" "$src" || { echo "同梱の models/roles.json を使えないので、写しを置きません" >&2; return 1; }
   mkdir -p "$(dirname "$model_roles_cache")" || return 1
   tmp="$(mktemp "${model_roles_cache}.XXXXXX")" || return 1
   cp "$src" "$tmp" && mv "$tmp" "$model_roles_cache" || { rm -f "$tmp"; return 1; }
