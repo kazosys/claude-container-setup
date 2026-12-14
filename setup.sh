@@ -31,6 +31,7 @@ install_copy="${HOME}/.local/share/claude-container-setup"
 config_dir="${CLAUDE_SETUP_CONFIG_DIR:-${HOME}/.config/claude-container-setup}"
 container_skills_dir="${CLAUDE_CONTAINER_SKILLS_DIR:-${HOME}/.claude/skills}"
 container_rules_dir="${CLAUDE_CONTAINER_RULES_DIR:-${HOME}/.claude/rules}"
+model_roles_cache="${MODEL_ROLES_CACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/model-roles/roles.json}"
 env_file="${config_dir}/env.sh"
 project_key_file="${config_dir}/project-key"
 marker="# claude-container-setup-path"
@@ -63,6 +64,9 @@ sync_toolkit() {
   fi
   if [ -d "${here}/rules" ]; then
     cp -R "${here}/rules" "$tmp_copy/" || { rm -rf "$tmp_copy"; return 1; }
+  fi
+  if [ -d "${here}/models" ]; then
+    cp -R "${here}/models" "$tmp_copy/" || { rm -rf "$tmp_copy"; return 1; }
   fi
   chmod 755 "$tmp_copy/setup.sh" \
     "$tmp_copy/agy/install.sh" "$tmp_copy/agy/agy.sh" "$tmp_copy/agy/test.sh" \
@@ -301,6 +305,18 @@ install_container_rules() {
 }
 step "コンテナ用ルール" install_container_rules
 
+# 役割の表(models/roles.json)の写しを、各プロジェクトのスクリプトが前回取れた写しとして読む場所に置く。
+# スクリプトは実行のたびに main の表を取りに行き、取れないときだけこの写しで動く。
+install_model_roles() {
+  local src="${here}/models/roles.json" tmp
+  [ -f "$src" ] || return 0
+  bash "${here}/models/check.sh" "$src" 2>/dev/null || { echo "models/roles.json の形が崩れているので、写しを置きません" >&2; return 1; }
+  mkdir -p "$(dirname "$model_roles_cache")" || return 1
+  tmp="$(mktemp "${model_roles_cache}.XXXXXX")" || return 1
+  cp "$src" "$tmp" && mv "$tmp" "$model_roles_cache" || { rm -f "$tmp"; return 1; }
+}
+step "役割の表の写し" install_model_roles
+
 setup_repo_dir() {
   local repo_dir="$1" label="$2" hook="${1}/scripts/container/setup.sh"
   if [ -f "$hook" ] && [ ! "$hook" -ef "${BASH_SOURCE[0]}" ]; then
@@ -366,6 +382,9 @@ if [ "$run_project_hooks" -eq 1 ]; then
   fi
   if [ -f "${here}/rules/pstack-models.md" ] && [ ! -f "${container_rules_dir}/pstack-models.md" ]; then
     step "コンテナ用ルールの再反映" install_container_rules
+  fi
+  if [ -f "${here}/models/roles.json" ] && [ ! -f "$model_roles_cache" ]; then
+    step "役割の表の写しの再反映" install_model_roles
   fi
 fi
 

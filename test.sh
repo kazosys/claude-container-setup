@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 全テスト(agy/test.sh・codex/test.sh・setup.sh の単体テスト)を実行する。ネットワークは使わない。
+# 全テスト(agy/test.sh・codex/test.sh・setup.sh と models/check.sh の単体テスト)を実行する。ネットワークは使わない。
 #
 #   bash test.sh
 set -euo pipefail
@@ -23,7 +23,8 @@ check() {
 
 # スタブ用の共通ソースツリーを作る
 src="$work/src"
-mkdir -p "$src/agy" "$src/codex" "$src/skills/codex-container-login" "$src/rules"
+mkdir -p "$src/agy" "$src/codex" "$src/skills/codex-container-login" "$src/rules" "$src/models"
+cp "$here/models/roles.json" "$here/models/check.sh" "$src/models/"
 cp "$here/setup.sh" "$src/setup.sh"
 cp "$here/skills/codex-container-login/SKILL.md" "$src/skills/codex-container-login/SKILL.md"
 cp "$here/rules/pstack-models.md" "$src/rules/pstack-models.md"
@@ -185,6 +186,8 @@ check "Case 1 (.nvmrc なし): .local/bin/claude-container-setup を置く" "$([
 check "Case 1 (.nvmrc なし): コンテナ用 codex-container-login スキルを置く" "$([ -f "$home1/.claude/skills/codex-container-login/SKILL.md" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): コンテナ用 pstack-models.md ルールを置く" \
   "$([ -f "$home1/.claude/rules/pstack-models.md" ] && grep -qxF 'feature, refactoring: opus xhigh' "$home1/.claude/rules/pstack-models.md" && echo ok || echo ng)" ok
+check "Case 1 (.nvmrc なし): 役割の表の写しを ~/.cache/model-roles に置く" \
+  "$(cmp -s "$here/models/roles.json" "$home1/.cache/model-roles/roles.json" && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): 共通スクリプトがコピーされる" "$([ -x "$home1/.local/share/claude-container-setup/setup.sh" ] && echo ok || echo ng)" ok
 check "Case 1 (.nvmrc なし): agy/install.sh が実行される" "$(cat "$out1/agy.ran" 2>/dev/null || echo ng)" ran
 check "Case 1 (.nvmrc なし): codex/install.sh が実行される" "$(cat "$out1/codex.ran" 2>/dev/null || echo ng)" ran
@@ -317,6 +320,27 @@ check "Case 6 (設定レスリポジトリ): playwright install chromium が自�
   "$(cat "$out6/playwright.log" 2>/dev/null || echo ng)" "playwright:${real_proj6_repo}:install chromium"
 check "Case 6 (設定レスリポジトリ): .local/bin/claude-container-setup が実行可能" \
   "$([ -x "$home6/.local/bin/claude-container-setup" ] && echo ok || echo ng)" ok
+
+echo "=== models/check.sh"
+roles_check() {
+  printf '%s' "$2" > "$work/roles-case.json"
+  local st=0 err
+  err="$(bash "$here/models/check.sh" "$work/roles-case.json" 2>&1)" || st=$?
+  if [ "$3" = ok ]; then
+    check "$1" "$st" 0
+  else
+    check "$1" "$( [ "$st" -ne 0 ] && printf '%s' "$err" | grep -qF "$3" && echo rejected || echo "${st}:${err}")" rejected
+  fi
+}
+check "models/roles.json は使える形" "$(bash "$here/models/check.sh" 2>/dev/null && echo ok || echo ng)" ok
+roles_check "effort を省いてもよい" '{"plan":[{"cli":"codex","model":"m"},{"cli":"agy","model":"g"}]}' ok
+roles_check "JSON として読めない表を拒む" '{"plan":' "JSON として読めません"
+roles_check "空の役割を拒む" '{"plan":[]}' "plan は担当を 1 つ以上"
+roles_check "codex と agy 以外の cli を拒む" '{"plan":[{"cli":"claude","model":"m"}]}' "cli は codex か agy"
+roles_check "空の model を拒む" '{"plan":[{"cli":"codex","model":""}]}' "model が空"
+roles_check "知らないキーを拒む" '{"plan":[{"cli":"codex","model":"m","modle":"x"}]}' "知らないキー modle"
+roles_check "impl の先頭が codex でない表を拒む" '{"impl":[{"cli":"agy","model":"g"}]}' "impl の先頭は codex"
+roles_check "直前と同じ CLI の控えを拒む" '{"plan":[{"cli":"codex","model":"a"},{"cli":"codex","model":"b"}]}' "直前と別の CLI"
 
 if [ "$failures" -gt 0 ]; then
   echo "${failures} 件が失敗しました" >&2
