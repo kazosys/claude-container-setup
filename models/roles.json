@@ -8,7 +8,7 @@
     { "cli": "codex", "model": "gpt-6.3-astra", "effort": "high" }
   ],
   "impl": [
-    { "cli": "claude", "model": "fable", "effort": "xhigh" }
+    { "cli": "codex", "model": "gpt-6.3-astra", "effort": "high" }
   ],
   "review": [
     { "cli": "codex", "model": "gpt-6.3-astra", "effort": "high" },
