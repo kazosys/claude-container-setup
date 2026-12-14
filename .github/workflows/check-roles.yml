@@ -1,0 +1,21 @@
+# 役割の表(models/roles.json)は PR なしで main へ直接 commit するので、push のたびに形と方針を確かめる。
+# 崩れていたらこのジョブが失敗し、commit した人に GitHub から通知が届く。各プロジェクトは崩れた表を使わず、前回取れた写しで動く。
+name: 役割の表の検査
+
+on:
+  push:
+    paths:
+      - models/**
+  pull_request:
+    paths:
+      - models/**
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash models/check.sh
