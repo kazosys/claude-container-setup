@@ -70,7 +70,8 @@ sync_toolkit() {
   fi
   chmod 755 "$tmp_copy/setup.sh" \
     "$tmp_copy/agy/install.sh" "$tmp_copy/agy/agy.sh" "$tmp_copy/agy/test.sh" \
-    "$tmp_copy/codex/install.sh" "$tmp_copy/codex/codex.sh" "$tmp_copy/codex/device-login.sh" "$tmp_copy/codex/test.sh" 2>/dev/null || true
+    "$tmp_copy/codex/install.sh" "$tmp_copy/codex/codex.sh" "$tmp_copy/codex/device-login.sh" "$tmp_copy/codex/test.sh" \
+    "$tmp_copy"/models/*.sh 2>/dev/null || true
   rm -rf "$install_copy"
   mv "$tmp_copy" "$install_copy"
 }
@@ -90,6 +91,28 @@ install_cli_entrypoint() {
   chmod 755 "$tmp" && mv -f "$tmp" "${local_bin}/claude-container-setup" || { rm -f "$tmp"; return 1; }
 }
 step "CLI エントリポイント" install_cli_entrypoint
+
+# ほかのモデルに役割を頼むコマンド model-role を置く。本体は控えた models/model-role.sh で、最初の実行で自分を最新版にそろえる。
+# 本体が無いのは、そろえ込みがフォルダを入れ替える一瞬だけなので、少し待ってから呼ぶ
+model_role_marker="# model-role-entrypoint"
+install_model_role_cli() {
+  local tmp
+  [ -f "${here}/models/model-role.sh" ] || return 0
+  mkdir -p "$local_bin" || return 1
+  tmp="$(mktemp "${local_bin}/model-role.XXXXXX")" || return 1
+  if ! {
+    printf '#!/usr/bin/env bash\n'
+    printf '%s\n' "$model_role_marker"
+    printf 'f="${HOME}/.local/share/claude-container-setup/models/model-role.sh"\n'
+    printf '[ -f "$f" ] || sleep 1\n'
+    printf 'exec bash "$f" "$@"\n'
+  } > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  chmod 755 "$tmp" && mv -f "$tmp" "${local_bin}/model-role" || { rm -f "$tmp"; return 1; }
+}
+step "model-role コマンド" install_model_role_cli
 
 normalize_key() {
   printf '%s' "$1" \
@@ -305,7 +328,7 @@ install_container_rules() {
 }
 step "コンテナ用ルール" install_container_rules
 
-# 役割の表(models/roles.json)の写しを、各プロジェクトのスクリプトが前回取れた写しとして読む場所に置く。
+# 役割の表(models/roles.json)の写しを、model-role のスクリプトが前回取れた写しとして読む場所に置く。
 # スクリプトは実行のたびに main の表を取りに行き、取れないときだけこの写しで動く。
 # 使える写しがすでにあれば、スクリプトがその後に取った新しい表かもしれないので置き換えない。
 install_model_roles() {
@@ -389,6 +412,10 @@ if [ "$run_project_hooks" -eq 1 ]; then
   fi
   if [ -f "${here}/models/roles.json" ] && [ ! -f "$model_roles_cache" ]; then
     step "役割の表の写しの再反映" install_model_roles
+  fi
+  if [ -f "${here}/models/model-role.sh" ] \
+    && { [ ! -x "${local_bin}/model-role" ] || ! grep -qF "$model_role_marker" "${local_bin}/model-role" 2>/dev/null; }; then
+    step "model-role コマンドの再反映" install_model_role_cli
   fi
 fi
 
