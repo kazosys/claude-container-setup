@@ -4,15 +4,15 @@
     { "cli": "codex", "model": "gpt-6.3-astra", "effort": "medium" }
   ],
   "plan": [
-    { "cli": "codex", "model": "gpt-6.3-astra", "effort": "high" },
-    { "cli": "agy", "model": "gemini-4-carbon-high" }
+    { "cli": "agy", "model": "gemini-4-carbon-high" },
+    { "cli": "codex", "model": "gpt-6.3-astra", "effort": "high" }
   ],
   "impl": [
-    { "cli": "codex", "model": "gpt-6.2-astra", "effort": "high" }
+    { "cli": "codex", "model": "gpt-6.3-astra", "effort": "high" }
   ],
   "review": [
-    { "cli": "codex", "model": "gpt-6.3-astra", "effort": "medium" },
-    { "cli": "agy", "model": "gemini-4-carbon-medium" }
+    { "cli": "agy", "model": "gemini-4-carbon-high" },
+    { "cli": "codex", "model": "gpt-6.3-astra", "effort": "high" }
   ],
   "seo": [
     { "cli": "agy", "model": "gemini-4-carbon-high" },
