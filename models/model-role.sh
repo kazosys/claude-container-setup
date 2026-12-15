@@ -59,7 +59,7 @@
       if command -v flock > /dev/null; then flock -w 60 9 || exit 0; fi
       checked && exit 0
       # 取りに行くプロセスには、ログインの種も API キーも渡さない
-      unset AGY_OAUTH_TOKEN GEMINI_API_KEY OPENAI_API_KEY CODEX_PROJECT_KEY
+      unset AGY_OAUTH_TOKEN GEMINI_API_KEY OPENAI_API_KEY CODEX_PROJECT_KEY BING_WEBMASTER_API_KEY
       for _v in $(compgen -v CODEX_AUTH_JSON || true) $(compgen -v GSC_OAUTH_ || true); do unset -v "$_v"; done
       tmp="$(mktemp -d "${store}/new.XXXXXX")" || exit 0
       trap 'rm -rf -- "$tmp"' EXIT

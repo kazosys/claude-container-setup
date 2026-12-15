@@ -2,9 +2,10 @@
 # PATH の先に本物の codex があっても、ログインを引き継ぐ共通セットアップのラッパーを先に使う。
 # Codex の種(CODEX_AUTH_JSON_*)は、プロジェクトごとに選んで本物の codex には渡さない共通セットアップのラッパーにだけ渡す。
 # ほかの codex(本物を直接入れたもの・古いラッパー)には、どのプロジェクトの種も渡さない。
-# agy のログインの種・Gemini の API キーと Search Console の OAuth(seo:gsc だけが使う)は、どの codex にも渡さない。
+# agy のログインの種・Gemini の API キーと、Search Console の OAuth(seo:gsc だけが使う)・Bing Webmaster の API キー(seo:bing だけが使う)は、
+# どの codex にも渡さない。
 
-unset AGY_OAUTH_TOKEN GEMINI_API_KEY
+unset AGY_OAUTH_TOKEN GEMINI_API_KEY BING_WEBMASTER_API_KEY
 for _v in $(compgen -v GSC_OAUTH_ || true); do unset -v "$_v"; done
 unset -v _v
 

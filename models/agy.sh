@@ -27,9 +27,9 @@ fi
 # Codex CLI のログインの種(無印の CODEX_AUTH_JSON とプロジェクト別の CODEX_AUTH_JSON_*)は、agy にもインストーラにも渡さない
 for _v in $(compgen -v CODEX_AUTH_JSON || true); do unset -v "$_v"; done
 unset -v _v
-# Search Console の OAuth(seo:gsc だけが使う)も、agy にもインストーラにも渡さない
+# Search Console の OAuth(seo:gsc だけが使う)と Bing Webmaster の API キー(seo:bing だけが使う)も、agy にもインストーラにも渡さない
 for _v in $(compgen -v GSC_OAUTH_ || true); do unset -v "$_v"; done
-unset -v _v
+unset -v _v BING_WEBMASTER_API_KEY
 
 # agy を用意する。共通セットアップ(kazosys/claude-container-setup)がログインを書き戻すラッパーを ~/.local/bin/agy に置く。
 # 無ければ、コンテナに控えてある共通セットアップの agy/install.sh で、公式のインストーラ(最新版を入れ、配布物の SHA-512 を照合する。

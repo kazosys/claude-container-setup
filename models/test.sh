@@ -31,7 +31,7 @@ home="$work/home"
 mkdir -p "$bin" "$home"
 
 # 共通セットアップのラッパーの目印を持つ偽の codex。FAKE_CODEX で、成功・渡されたプロンプトの書き出し・プロンプトが指す材料の書き出し・
-# 利用枠切れ・ほかの失敗を選ぶ。FAKE_ARGS があれば、渡された引数をそのファイルに書く
+# 利用枠切れ・ほかの失敗を選ぶ。env は、渡された SEO の認証情報を答えに書く。FAKE_ARGS があれば、渡された引数をそのファイルに書く
 cat > "$bin/codex" << 'EOF'
 #!/usr/bin/env bash
 # codex-multi-project-wrapper (fake)
@@ -40,13 +40,15 @@ out=""; model=""; prompt=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -m) model="$2"; shift 2 ;; *) prompt="$1"; shift ;; esac; done
 case "${FAKE_CODEX:-ok}" in
   ok) echo "codex:$model" > "$out"; echo '{"type":"turn.completed"}' ;;
+  env) echo "codex:${BING_WEBMASTER_API_KEY:-unset}:${GSC_OAUTH_REFRESH_TOKEN:-unset}" > "$out"; echo '{"type":"turn.completed"}' ;;
   prompt) printf '%s\n' "$prompt" > "$out"; echo '{"type":"turn.completed"}' ;;
   input) cat -- "$(printf '%s' "$prompt" | grep -o '\.model-input/[^` ]*/input\.md' | head -n 1)" > "$out"; echo '{"type":"turn.completed"}' ;;
   quota) echo '{"type":"error","message":"You have hit your usage limit."}'; echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'; exit 1 ;;
   retried) echo '{"type":"error","message":"429 Too Many Requests"}'; echo '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1 ;;
 esac
 EOF
-# 共通セットアップのラッパーの目印を持つ偽の agy。FAKE_AGY で成功・空の回答・利用枠切れを選ぶ。FAKE_ARGS があれば、渡された引数をそのファイルに書く
+# 共通セットアップのラッパーの目印を持つ偽の agy。FAKE_AGY で成功・空の回答・利用枠切れを選ぶ。env は、渡された SEO の認証情報を答えに書く。
+# FAKE_ARGS があれば、渡された引数をそのファイルに書く
 cat > "$bin/agy" << 'EOF'
 #!/usr/bin/env bash
 # agy-login-wrapper: fake
@@ -56,6 +58,7 @@ model=""
 while [ $# -gt 0 ]; do case "$1" in --model) model="$2"; shift 2 ;; *) shift ;; esac; done
 case "${FAKE_AGY:-ok}" in
   ok) printf '{"status":"SUCCESS","response":"agy:%s"}\n' "$model" ;;
+  env) printf '{"status":"SUCCESS","response":"agy:%s:%s"}\n' "${BING_WEBMASTER_API_KEY:-unset}" "${GSC_OAUTH_REFRESH_TOKEN:-unset}" ;;
   empty) printf '{"status":"SUCCESS","response":""}\n' ;;
   quota) echo "RESOURCE_EXHAUSTED (429) Resets in 3h" >&2; exit 1 ;;
 esac
@@ -276,6 +279,17 @@ ENV=(MODEL_ROLES_FILE="$table" FAKE_AGY=empty)
 run research -
 check "agy の回答が空なら、成功にせずに止める" "$status:$out" "1:"
 has "回答が終わらなかったことを知らせる" "$err" "agy の回答が終わりませんでした"
+
+echo "=== SEO の認証情報(seo:gsc・seo:bing だけが使う)"
+seo_env=(BING_WEBMASTER_API_KEY=bing-key GSC_OAUTH_REFRESH_TOKEN=gsc-token)
+ENV=(MODEL_ROLES_FILE="$table" FAKE_CODEX=env "${seo_env[@]}")
+run plan -
+check "codex(読み取りの役割)には Bing の API キーも Search Console の OAuth も渡さない" "$status:$out" "0:codex:unset:unset"
+run impl -
+check "codex(impl)にも渡さない" "$status:$out" "0:codex:unset:unset"
+ENV=(MODEL_ROLES_FILE="$table" FAKE_AGY=env "${seo_env[@]}")
+run research -
+check "agy にも渡さない" "$status:$out" "0:agy:unset:unset"
 
 echo "=== 高難度の実装(impl)"
 ENV=(MODEL_ROLES_FILE="$table")
